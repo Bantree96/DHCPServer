@@ -1,0 +1,234 @@
+<Window x:Class="DHCPServer.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Industrial Camera DHCP Server"
+        Width="900"
+        Height="620"
+        MinWidth="760"
+        MinHeight="520"
+        Loaded="Window_Loaded"
+        Closing="Window_Closing"
+        Background="#FFF4F7FB">
+    <Grid Margin="20">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <Border Padding="24"
+                CornerRadius="20"
+                Background="#FF16324F">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <StackPanel>
+                    <TextBlock FontSize="28"
+                               FontWeight="SemiBold"
+                               Foreground="White"
+                               Text="Industrial Camera DHCP Server" />
+                    <TextBlock Margin="0,8,0,0"
+                               FontSize="14"
+                               Foreground="#FFD3E2F2"
+                               Text="Starts automatically, assigns camera IP quickly, then waits for the next reconnect." />
+                </StackPanel>
+
+                <Border Grid.Column="1"
+                        Padding="14,10"
+                        CornerRadius="14"
+                        Background="#33FFFFFF"
+                        VerticalAlignment="Center">
+                    <StackPanel>
+                        <TextBlock FontSize="12"
+                                   Foreground="#FFD3E2F2"
+                                   Text="STATUS" />
+                        <TextBlock x:Name="StatusTextBlock"
+                                   FontSize="22"
+                                   FontWeight="Bold"
+                                   Foreground="#FF8BE28B"
+                                   Text="Starting..." />
+                    </StackPanel>
+                </Border>
+            </Grid>
+        </Border>
+
+        <Grid Grid.Row="1"
+              Margin="0,18,0,18">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="1.1*" />
+                <ColumnDefinition Width="18" />
+                <ColumnDefinition Width="0.9*" />
+            </Grid.ColumnDefinitions>
+
+            <Border Grid.Column="0"
+                    Padding="18"
+                    CornerRadius="18"
+                    Background="White">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="180" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+
+                    <TextBlock Grid.ColumnSpan="2"
+                               FontSize="18"
+                               FontWeight="SemiBold"
+                               Foreground="#FF16324F"
+                               Text="Server Configuration" />
+
+                    <TextBlock Grid.Row="1"
+                               Margin="0,18,0,8"
+                               VerticalAlignment="Center"
+                               Foreground="#FF526579"
+                               Text="Adapter" />
+                    <ComboBox x:Name="AdapterComboBox"
+                              Grid.Row="1"
+                              Grid.Column="1"
+                              Margin="0,18,0,8"
+                              DisplayMemberPath="DisplayName"
+                              SelectionChanged="AdapterComboBox_SelectionChanged"
+                              IsEnabled="False" />
+
+                    <TextBlock Grid.Row="2"
+                               Margin="0,6,0,8"
+                               VerticalAlignment="Center"
+                               Foreground="#FF526579"
+                               Text="Server IP" />
+                    <TextBox x:Name="ServerIpTextBox"
+                             Grid.Row="2"
+                             Grid.Column="1"
+                             Margin="0,6,0,8"
+                             IsReadOnly="True" />
+
+                    <TextBlock Grid.Row="3"
+                               Margin="0,6,0,8"
+                               VerticalAlignment="Center"
+                               Foreground="#FF526579"
+                               Text="Subnet Mask" />
+                    <TextBox x:Name="SubnetMaskTextBox"
+                             Grid.Row="3"
+                             Grid.Column="1"
+                             Margin="0,6,0,8"
+                             IsReadOnly="True" />
+
+                    <TextBlock Grid.Row="4"
+                               Margin="0,6,0,8"
+                               VerticalAlignment="Center"
+                               Foreground="#FF526579"
+                               Text="Lease Pool Start" />
+                    <TextBox x:Name="PoolStartTextBox"
+                             Grid.Row="4"
+                             Grid.Column="1"
+                             Margin="0,6,0,8"
+                             IsReadOnly="True" />
+
+                    <TextBlock Grid.Row="5"
+                               Margin="0,6,0,8"
+                               VerticalAlignment="Center"
+                               Foreground="#FF526579"
+                               Text="Lease Pool End" />
+                    <TextBox x:Name="PoolEndTextBox"
+                             Grid.Row="5"
+                             Grid.Column="1"
+                             Margin="0,6,0,8"
+                             IsReadOnly="True" />
+
+                    <TextBlock Grid.Row="6"
+                               Margin="0,6,0,0"
+                               VerticalAlignment="Center"
+                               Foreground="#FF526579"
+                               Text="Gateway" />
+                    <TextBox x:Name="GatewayTextBox"
+                             Grid.Row="6"
+                             Grid.Column="1"
+                             Margin="0,6,0,0"
+                             IsReadOnly="True" />
+                </Grid>
+            </Border>
+
+            <Border Grid.Column="2"
+                    Padding="18"
+                    CornerRadius="18"
+                    Background="White">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <TextBlock FontSize="18"
+                               FontWeight="SemiBold"
+                               Foreground="#FF16324F"
+                               Text="Controls" />
+
+                    <Button x:Name="RunStopButton"
+                            Grid.Row="1"
+                            Height="44"
+                            Margin="0,18,0,10"
+                            Click="RunStopButton_Click"
+                            Background="#FF1B7F5A"
+                            Foreground="White"
+                            FontWeight="SemiBold"
+                            Content="Stop DHCP Server" />
+
+                    <UniformGrid Grid.Row="2"
+                                 Columns="2"
+                                 Margin="0,0,0,12">
+                        <Button x:Name="SaveSettingsButton"
+                                Height="38"
+                                Margin="0,0,6,0"
+                                Click="SaveSettingsButton_Click"
+                                Content="Save Settings" />
+                        <Button x:Name="LoadSettingsButton"
+                                Height="38"
+                                Margin="6,0,0,0"
+                                Click="LoadSettingsButton_Click"
+                                Content="Load Settings" />
+                    </UniformGrid>
+
+                    <TextBlock Grid.Row="3"
+                               TextWrapping="Wrap"
+                               Foreground="#FF526579"
+                               Text="Port 67 binding may require administrator privileges. If startup fails, check the activity log." />
+                </Grid>
+            </Border>
+        </Grid>
+
+        <Border Grid.Row="2"
+                Padding="18"
+                CornerRadius="18"
+                Background="White">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+
+                <TextBlock FontSize="18"
+                           FontWeight="SemiBold"
+                           Foreground="#FF16324F"
+                           Text="Activity Log" />
+
+                <ListBox x:Name="LogListBox"
+                         Grid.Row="1"
+                         Margin="0,16,0,0"
+                         FontFamily="Consolas"
+                         FontSize="13" />
+            </Grid>
+        </Border>
+    </Grid>
+</Window>

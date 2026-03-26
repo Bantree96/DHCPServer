@@ -1,0 +1,22 @@
+using System.Net;
+
+namespace DHCPServer;
+
+public sealed class DhcpServerOptions
+{
+    public required string AdapterName { get; init; }
+
+    public required IPAddress ServerAddress { get; init; }
+
+    public required IPAddress SubnetMask { get; init; }
+
+    public required IPAddress PoolStart { get; init; }
+
+    public required IPAddress PoolEnd { get; init; }
+
+    public IPAddress? Gateway { get; init; }
+
+    public IPAddress? PreferredDns { get; init; }
+
+    public TimeSpan LeaseDuration { get; init; } = TimeSpan.FromHours(12);
+}
