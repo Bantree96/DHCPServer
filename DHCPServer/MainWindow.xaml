@@ -33,7 +33,7 @@
                     <TextBlock Margin="0,8,0,0"
                                FontSize="14"
                                Foreground="#FFD3E2F2"
-                               Text="Starts automatically, assigns camera IP quickly, then waits for the next reconnect." />
+                               Text="Starts automatically, assigns camera IP quickly, and keeps the DHCP listener active while the link stays up." />
                 </StackPanel>
 
                 <Border Grid.Column="1"

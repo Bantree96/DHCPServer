@@ -70,7 +70,7 @@ public static class AdapterConfigurator
 
     private static async Task WaitForAdapterConfigurationAsync(NetworkProfile profile, CancellationToken cancellationToken)
     {
-        var timeout = TimeSpan.FromSeconds(5);
+        var timeout = TimeSpan.FromSeconds(2);
         var deadline = DateTime.UtcNow + timeout;
 
         while (DateTime.UtcNow < deadline)
@@ -82,7 +82,7 @@ public static class AdapterConfigurator
                 return;
             }
 
-            await Task.Delay(250, cancellationToken);
+            await Task.Delay(100, cancellationToken);
         }
 
         throw new InvalidOperationException(

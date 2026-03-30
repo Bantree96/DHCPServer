@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Net;
+using System.Net.NetworkInformation;
 using System.Windows;
 using System.Windows.Threading;
 
@@ -16,8 +17,10 @@ public partial class MainWindow : Window
     private bool isServerRunning;
     private bool shouldBeRunning;
     private bool isApplyingState;
-    private bool waitingForLinkReset;
     private bool suppressAdapterSelectionChanged;
+    private bool networkChangeRefreshPending;
+    private string? configuredProfileKey;
+    private string? runningServerKey;
 
     public MainWindow()
     {
@@ -27,9 +30,11 @@ public partial class MainWindow : Window
         server.ConnectionCompleted += OnConnectionCompleted;
         adapterMonitor = new DispatcherTimer
         {
-            Interval = TimeSpan.FromSeconds(2)
+            Interval = TimeSpan.FromMilliseconds(500)
         };
         adapterMonitor.Tick += AdapterMonitor_Tick;
+        NetworkChange.NetworkAddressChanged += OnNetworkConfigurationChanged;
+        NetworkChange.NetworkAvailabilityChanged += OnNetworkAvailabilityChanged;
     }
 
     private async void Window_Loaded(object sender, RoutedEventArgs e)
@@ -49,13 +54,11 @@ public partial class MainWindow : Window
         if (shouldBeRunning)
         {
             shouldBeRunning = false;
-            waitingForLinkReset = false;
             await StopServerAsync(true);
             return;
         }
 
         shouldBeRunning = true;
-        waitingForLinkReset = false;
         profile = BuildProfileFromInputs();
         await ApplyDesiredServerStateAsync();
     }
@@ -102,8 +105,9 @@ public partial class MainWindow : Window
     private async void Window_Closing(object? sender, CancelEventArgs e)
     {
         adapterMonitor.Stop();
+        NetworkChange.NetworkAddressChanged -= OnNetworkConfigurationChanged;
+        NetworkChange.NetworkAvailabilityChanged -= OnNetworkAvailabilityChanged;
         shouldBeRunning = false;
-        waitingForLinkReset = false;
         await server.StopAsync();
     }
 
@@ -116,6 +120,43 @@ public partial class MainWindow : Window
 
         LoadAdapters(preserveSelection: true);
         await ApplyDesiredServerStateAsync();
+    }
+
+    private void OnNetworkConfigurationChanged(object? sender, EventArgs e)
+    {
+        _ = Dispatcher.InvokeAsync(ScheduleImmediateStateRefresh);
+    }
+
+    private void OnNetworkAvailabilityChanged(object? sender, NetworkAvailabilityEventArgs e)
+    {
+        _ = Dispatcher.InvokeAsync(ScheduleImmediateStateRefresh);
+    }
+
+    private void ScheduleImmediateStateRefresh()
+    {
+        if (!shouldBeRunning || networkChangeRefreshPending)
+        {
+            return;
+        }
+
+        networkChangeRefreshPending = true;
+        _ = Dispatcher.InvokeAsync(async () =>
+        {
+            try
+            {
+                if (!shouldBeRunning)
+                {
+                    return;
+                }
+
+                LoadAdapters(preserveSelection: true);
+                await ApplyDesiredServerStateAsync();
+            }
+            finally
+            {
+                networkChangeRefreshPending = false;
+            }
+        }, DispatcherPriority.Background);
     }
 
     private async Task ApplyDesiredServerStateAsync()
@@ -148,40 +189,27 @@ public partial class MainWindow : Window
             }
 
             profile = BuildProfileFromInputs();
-            if (!AdapterConfigurator.AdapterHasExpectedConfiguration(profile))
+            var profileKey = GetProfileKey(profile);
+            if (!string.Equals(configuredProfileKey, profileKey, StringComparison.Ordinal))
             {
-                await AdapterConfigurator.EnsureAdapterIpConfigurationAsync(profile);
-                LoadAdapters(preserveSelection: true);
-                AddLog($"Adapter {profile.AdapterName} configured to {profile.Address}/{profile.Mask}.");
-            }
-
-            var adapterIsUp = string.Equals(selectedAdapter.Status, "Up", StringComparison.OrdinalIgnoreCase);
-
-            if (!adapterIsUp)
-            {
-                waitingForLinkReset = false;
-                if (isServerRunning)
+                if (!AdapterConfigurator.AdapterHasExpectedConfiguration(profile))
                 {
-                    await server.StopAsync();
-                    isServerRunning = false;
+                    await AdapterConfigurator.EnsureAdapterIpConfigurationAsync(profile);
+                    AddLog($"Adapter {profile.AdapterName} configured to {profile.Address}/{profile.Mask}.");
                 }
 
-                StatusTextBlock.Text = "Waiting For Link";
-                StatusTextBlock.Foreground = System.Windows.Media.Brushes.Goldenrod;
-                RunStopButton.Content = "Stop DHCP Server";
-                RunStopButton.Background = System.Windows.Media.Brushes.IndianRed;
-                SetConfigurationEditable(false);
-                return;
+                configuredProfileKey = profileKey;
+                LoadAdapters(preserveSelection: true);
             }
 
-            if (waitingForLinkReset)
+            var desiredServerKey = GetServerKey(profile);
+            var mustRestartServer = isServerRunning && !string.Equals(runningServerKey, desiredServerKey, StringComparison.Ordinal);
+            if (mustRestartServer)
             {
-                StatusTextBlock.Text = "Waiting";
-                StatusTextBlock.Foreground = System.Windows.Media.Brushes.SteelBlue;
-                RunStopButton.Content = "Stop DHCP Server";
-                RunStopButton.Background = System.Windows.Media.Brushes.IndianRed;
-                SetConfigurationEditable(false);
-                return;
+                await server.StopAsync();
+                isServerRunning = false;
+                runningServerKey = null;
+                AddLog("Server configuration changed. Restarting listener.");
             }
 
             if (!isServerRunning)
@@ -204,11 +232,16 @@ public partial class MainWindow : Window
                 });
 
                 isServerRunning = true;
+                runningServerKey = desiredServerKey;
                 AddLog($"Server started. Pool={profile.PoolStart} - {profile.PoolEnd}");
             }
 
-            StatusTextBlock.Text = "Running";
-            StatusTextBlock.Foreground = System.Windows.Media.Brushes.LightGreen;
+            selectedAdapter = AdapterComboBox.SelectedItem as AdapterOption;
+            var adapterIsUp = string.Equals(selectedAdapter?.Status, "Up", StringComparison.OrdinalIgnoreCase);
+            StatusTextBlock.Text = adapterIsUp ? "Running" : "Waiting For Link";
+            StatusTextBlock.Foreground = adapterIsUp
+                ? System.Windows.Media.Brushes.LightGreen
+                : System.Windows.Media.Brushes.Goldenrod;
             RunStopButton.Content = "Stop DHCP Server";
             RunStopButton.Background = System.Windows.Media.Brushes.IndianRed;
             SetConfigurationEditable(false);
@@ -216,6 +249,7 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             isServerRunning = false;
+            runningServerKey = null;
             StatusTextBlock.Text = "Failed";
             StatusTextBlock.Foreground = System.Windows.Media.Brushes.OrangeRed;
             RunStopButton.Content = "Run DHCP Server";
@@ -236,6 +270,7 @@ public partial class MainWindow : Window
         {
             await server.StopAsync();
             isServerRunning = false;
+            runningServerKey = null;
             StatusTextBlock.Text = "Stopped";
             StatusTextBlock.Foreground = System.Windows.Media.Brushes.SlateGray;
             RunStopButton.Content = "Run DHCP Server";
@@ -281,16 +316,14 @@ public partial class MainWindow : Window
 
     private void OnConnectionCompleted(string macAddress, IPAddress address)
     {
-        _ = Dispatcher.InvokeAsync(async () =>
+        _ = Dispatcher.InvokeAsync(() =>
         {
-            await StopServerAsync(false);
-            waitingForLinkReset = true;
-            StatusTextBlock.Text = "Waiting";
-            StatusTextBlock.Foreground = System.Windows.Media.Brushes.SteelBlue;
+            StatusTextBlock.Text = "Running";
+            StatusTextBlock.Foreground = System.Windows.Media.Brushes.LightGreen;
             RunStopButton.Content = "Stop DHCP Server";
             RunStopButton.Background = System.Windows.Media.Brushes.IndianRed;
             SetConfigurationEditable(false);
-            AddLog($"IP assignment completed. Released DHCP control for {macAddress} ({address}), waiting for next reconnect.");
+            AddLog($"IP assignment completed for {macAddress} ({address}). DHCP server remains active.");
         });
     }
 
@@ -318,8 +351,7 @@ public partial class MainWindow : Window
     private NetworkProfile BuildProfileFromInputs()
     {
         var adapter = AdapterComboBox.SelectedItem as AdapterOption;
-
-        return new NetworkProfile
+        var networkProfile = new NetworkProfile
         {
             AdapterName = adapter?.AdapterName ?? GetRequiredText(AdapterComboBox.Text, "Adapter"),
             Address = ParseIPv4(ServerIpTextBox.Text, "Server IP"),
@@ -328,6 +360,9 @@ public partial class MainWindow : Window
             PoolEnd = ParseIPv4(PoolEndTextBox.Text, "Lease Pool End"),
             Gateway = ParseIPv4(GatewayTextBox.Text, "Gateway")
         };
+
+        ValidateProfile(networkProfile);
+        return networkProfile;
     }
 
     private void LoadAdapters(bool preserveSelection = false)
@@ -460,5 +495,40 @@ public partial class MainWindow : Window
     {
         return new System.Windows.Media.SolidColorBrush(
             (System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#FF1B7F5A"));
+    }
+
+    private static void ValidateProfile(NetworkProfile networkProfile)
+    {
+        if (NetworkProfileDetector.Compare(networkProfile.PoolStart, networkProfile.PoolEnd) > 0)
+        {
+            throw new InvalidOperationException("Lease Pool Start must be less than or equal to Lease Pool End.");
+        }
+
+        if (networkProfile.Address.Equals(networkProfile.PoolStart) || networkProfile.Address.Equals(networkProfile.PoolEnd))
+        {
+            throw new InvalidOperationException("Server IP must not be included in the DHCP lease pool.");
+        }
+
+        if (NetworkProfileDetector.Compare(networkProfile.Address, networkProfile.PoolStart) >= 0 &&
+            NetworkProfileDetector.Compare(networkProfile.Address, networkProfile.PoolEnd) <= 0)
+        {
+            throw new InvalidOperationException("Server IP must be outside the DHCP lease pool range.");
+        }
+    }
+
+    private static string GetProfileKey(NetworkProfile networkProfile)
+    {
+        return string.Join("|",
+            networkProfile.AdapterName,
+            networkProfile.Address,
+            networkProfile.Mask,
+            networkProfile.PoolStart,
+            networkProfile.PoolEnd,
+            networkProfile.Gateway);
+    }
+
+    private static string GetServerKey(NetworkProfile networkProfile)
+    {
+        return GetProfileKey(networkProfile);
     }
 }

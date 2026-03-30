@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 
@@ -110,16 +111,24 @@ public sealed class DhcpServerEngine : IAsyncDisposable
             switch (messageType.Value)
             {
                 case DhcpMessageType.Discover:
+                    ResetConnectionStateForNewTransaction(macAddress, packet.TransactionId);
+                    LogDhcpStep(packet.TransactionId, macAddress, "Discover received");
                     var offeredLease = GetOrCreateLease(packet, options);
+                    LogDhcpStep(packet.TransactionId, macAddress, $"Offer prepared for {offeredLease.Address}");
                     await ReplyAsync(udpClient, packet, DhcpMessageType.Offer, offeredLease.Address, options, cancellationToken);
-                    LogConnectionAttempt(macAddress, offeredLease.Address);
+                    LogDhcpStep(packet.TransactionId, macAddress, $"Offer sent to {offeredLease.Address}");
+                    LogConnectionAttempt(macAddress, offeredLease.Address, packet.TransactionId);
                     break;
 
                 case DhcpMessageType.Request:
+                    ResetConnectionStateForNewTransaction(macAddress, packet.TransactionId);
+                    LogDhcpStep(packet.TransactionId, macAddress, "Request received");
                     var requestedAddress = packet.RequestedIpAddress ?? GetOrCreateLease(packet, options).Address;
                     var lease = GetOrCreateLease(packet, options, requestedAddress);
+                    LogDhcpStep(packet.TransactionId, macAddress, $"ACK prepared for {lease.Address}");
                     await ReplyAsync(udpClient, packet, DhcpMessageType.Ack, lease.Address, options, cancellationToken);
-                    LogConnectionCompleted(macAddress, lease.Address);
+                    LogDhcpStep(packet.TransactionId, macAddress, $"ACK sent to {lease.Address}");
+                    LogConnectionCompleted(macAddress, lease.Address, packet.TransactionId);
                     break;
 
                 case DhcpMessageType.Release:
@@ -222,7 +231,50 @@ public sealed class DhcpServerEngine : IAsyncDisposable
         LogReceived?.Invoke($"[{DateTime.Now:HH:mm:ss}] {message}");
     }
 
-    private void LogConnectionAttempt(string macAddress, IPAddress address)
+    private void LogDhcpStep(uint transactionId, string macAddress, string step)
+    {
+        var state = connectionStates.GetOrAdd(macAddress, static _ => new ConnectionState());
+        if (state.LastTransactionId != transactionId)
+        {
+            state.LastTransactionId = transactionId;
+            state.TransactionStartTicks = Stopwatch.GetTimestamp();
+        }
+
+        if (state.TransactionStartTicks == 0)
+        {
+            state.TransactionStartTicks = Stopwatch.GetTimestamp();
+        }
+
+        var elapsed = Stopwatch.GetElapsedTime(state.TransactionStartTicks).TotalMilliseconds;
+        Log($"DHCP xid=0x{transactionId:X8} +{elapsed:0.0}ms {step} ({macAddress})");
+    }
+
+    private void ResetConnectionStateForNewTransaction(string macAddress, uint transactionId)
+    {
+        connectionStates.AddOrUpdate(
+            macAddress,
+            static (_, xid) => new ConnectionState
+            {
+                LastTransactionId = xid,
+                TransactionStartTicks = Stopwatch.GetTimestamp()
+            },
+            static (_, existing, xid) =>
+            {
+                if (existing.LastTransactionId == xid)
+                {
+                    return existing;
+                }
+
+                return new ConnectionState
+                {
+                    LastTransactionId = xid,
+                    TransactionStartTicks = Stopwatch.GetTimestamp()
+                };
+            },
+            transactionId);
+    }
+
+    private void LogConnectionAttempt(string macAddress, IPAddress address, uint transactionId)
     {
         var state = connectionStates.GetOrAdd(macAddress, static _ => new ConnectionState());
         if (state.AttemptLogged)
@@ -230,14 +282,16 @@ public sealed class DhcpServerEngine : IAsyncDisposable
             return;
         }
 
+        state.LastTransactionId = transactionId;
         state.AttemptLogged = true;
         state.LastAddress = address;
         Log($"Connection attempt: {macAddress} -> {address}");
     }
 
-    private void LogConnectionCompleted(string macAddress, IPAddress address)
+    private void LogConnectionCompleted(string macAddress, IPAddress address, uint transactionId)
     {
         var state = connectionStates.GetOrAdd(macAddress, static _ => new ConnectionState());
+        state.LastTransactionId = transactionId;
         state.LastAddress = address;
         state.AttemptLogged = true;
 
@@ -253,6 +307,10 @@ public sealed class DhcpServerEngine : IAsyncDisposable
 
     private sealed class ConnectionState
     {
+        public uint LastTransactionId { get; set; }
+
+        public long TransactionStartTicks { get; set; }
+
         public bool AttemptLogged { get; set; }
 
         public bool CompletedLogged { get; set; }

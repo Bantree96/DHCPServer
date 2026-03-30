@@ -6,6 +6,11 @@ namespace DHCPServer;
 
 public static class NetworkProfileDetector
 {
+    private static readonly IPAddress DefaultServerAddress = IPAddress.Parse("192.168.0.100");
+    private static readonly IPAddress DefaultSubnetMask = IPAddress.Parse("255.255.255.0");
+    private static readonly IPAddress DefaultPoolStart = IPAddress.Parse("192.168.0.101");
+    private static readonly IPAddress DefaultPoolEnd = IPAddress.Parse("192.168.0.235");
+
     /// <summary>
     /// Returns the adapter list shown in the UI.
     ///
@@ -72,8 +77,12 @@ public static class NetworkProfileDetector
 
     public static NetworkProfile CreateFromAdapter(AdapterOption chosen)
     {
-        var address = chosen.Address ?? IPAddress.Parse("192.168.0.1");
-        var mask = chosen.Mask ?? IPAddress.Parse("255.255.255.0");
+        var address = ShouldUseFixedCameraDefaults(chosen.Address)
+            ? DefaultServerAddress
+            : chosen.Address!;
+        var mask = ShouldUseFixedCameraDefaults(chosen.Address) || chosen.Mask is null
+            ? DefaultSubnetMask
+            : chosen.Mask;
         var network = GetNetwork(address, mask);
         var broadcast = GetBroadcast(network, mask);
         var firstHost = Increment(network, 1);
@@ -84,6 +93,16 @@ public static class NetworkProfileDetector
         {
             poolStart = Increment(firstHost, 1);
             poolEnd = Decrement(broadcast, 1);
+        }
+
+        if (address.Equals(poolStart))
+        {
+            poolStart = Increment(poolStart, 1);
+        }
+
+        if (address.Equals(poolEnd))
+        {
+            poolEnd = Decrement(poolEnd, 1);
         }
 
         return new NetworkProfile
@@ -102,12 +121,22 @@ public static class NetworkProfileDetector
         return new NetworkProfile
         {
             AdapterName = "Fallback",
-            Address = IPAddress.Parse("192.168.0.1"),
-            Mask = IPAddress.Parse("255.255.255.0"),
-            PoolStart = IPAddress.Parse("192.168.0.100"),
-            PoolEnd = IPAddress.Parse("192.168.0.200"),
-            Gateway = IPAddress.Parse("192.168.0.1")
+            Address = DefaultServerAddress,
+            Mask = DefaultSubnetMask,
+            PoolStart = DefaultPoolStart,
+            PoolEnd = DefaultPoolEnd,
+            Gateway = DefaultServerAddress
         };
+    }
+
+    private static bool ShouldUseFixedCameraDefaults(IPAddress? address)
+    {
+        if (address is null)
+        {
+            return true;
+        }
+
+        return address.ToString().StartsWith("169.254.", StringComparison.Ordinal);
     }
 
     private static string BuildDisplayName(string name, OperationalStatus status, IPAddress? address, bool isConfigured)
