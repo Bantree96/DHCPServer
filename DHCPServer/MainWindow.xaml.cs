@@ -1,17 +1,24 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Net;
 using System.Net.NetworkInformation;
+using System.Net.Sockets;
 using System.Windows;
 using System.Windows.Threading;
+using Microsoft.Win32;
+using Forms = System.Windows.Forms;
 
 namespace DHCPServer;
 
 public partial class MainWindow : Window
 {
+    private const string StartupRunKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    private const string StartupValueName = "IndustrialCameraDhcpServer";
     private readonly ObservableCollection<string> logs = [];
     private readonly DhcpServerEngine server = new();
     private readonly DispatcherTimer adapterMonitor;
+    private readonly Forms.NotifyIcon trayIcon;
     private IReadOnlyList<AdapterOption> adapters = [];
     private NetworkProfile profile = null!;
     private bool isServerRunning;
@@ -21,6 +28,8 @@ public partial class MainWindow : Window
     private bool networkChangeRefreshPending;
     private string? configuredProfileKey;
     private string? runningServerKey;
+    private bool allowClose;
+    private bool exitCleanupCompleted;
 
     public MainWindow()
     {
@@ -35,10 +44,12 @@ public partial class MainWindow : Window
         adapterMonitor.Tick += AdapterMonitor_Tick;
         NetworkChange.NetworkAddressChanged += OnNetworkConfigurationChanged;
         NetworkChange.NetworkAvailabilityChanged += OnNetworkAvailabilityChanged;
+        trayIcon = CreateTrayIcon();
     }
 
     private async void Window_Loaded(object sender, RoutedEventArgs e)
     {
+        PromptForStartupRegistrationIfNeeded();
         LoadAdapters();
         profile = BuildProfileFromSelectedAdapter();
         RenderProfile(profile);
@@ -104,11 +115,24 @@ public partial class MainWindow : Window
 
     private async void Window_Closing(object? sender, CancelEventArgs e)
     {
+        if (!allowClose)
+        {
+            e.Cancel = true;
+            HideToTray();
+            return;
+        }
+
         adapterMonitor.Stop();
         NetworkChange.NetworkAddressChanged -= OnNetworkConfigurationChanged;
         NetworkChange.NetworkAvailabilityChanged -= OnNetworkAvailabilityChanged;
-        shouldBeRunning = false;
-        await server.StopAsync();
+        DisposeTrayIcon();
+
+        if (!exitCleanupCompleted)
+        {
+            shouldBeRunning = false;
+            await server.StopAsync();
+            exitCleanupCompleted = true;
+        }
     }
 
     private async void AdapterMonitor_Tick(object? sender, EventArgs e)
@@ -202,6 +226,22 @@ public partial class MainWindow : Window
                 LoadAdapters(preserveSelection: true);
             }
 
+            selectedAdapter = AdapterComboBox.SelectedItem as AdapterOption;
+            var adapterIsUp = string.Equals(selectedAdapter?.Status, "Up", StringComparison.OrdinalIgnoreCase);
+            if (!adapterIsUp)
+            {
+                if (isServerRunning)
+                {
+                    await server.StopAsync();
+                    isServerRunning = false;
+                    runningServerKey = null;
+                    AddLog("Adapter link is down. DHCP listener paused until the device is connected.");
+                }
+
+                SetWaitingForDeviceState();
+                return;
+            }
+
             var desiredServerKey = GetServerKey(profile);
             var mustRestartServer = isServerRunning && !string.Equals(runningServerKey, desiredServerKey, StringComparison.Ordinal);
             if (mustRestartServer)
@@ -236,26 +276,32 @@ public partial class MainWindow : Window
                 AddLog($"Server started. Pool={profile.PoolStart} - {profile.PoolEnd}");
             }
 
-            selectedAdapter = AdapterComboBox.SelectedItem as AdapterOption;
-            var adapterIsUp = string.Equals(selectedAdapter?.Status, "Up", StringComparison.OrdinalIgnoreCase);
-            StatusTextBlock.Text = adapterIsUp ? "Running" : "Waiting For Link";
-            StatusTextBlock.Foreground = adapterIsUp
-                ? System.Windows.Media.Brushes.LightGreen
-                : System.Windows.Media.Brushes.Goldenrod;
+            StatusTextBlock.Text = "Running";
+            StatusTextBlock.Foreground = System.Windows.Media.Brushes.LightGreen;
             RunStopButton.Content = "Stop DHCP Server";
             RunStopButton.Background = System.Windows.Media.Brushes.IndianRed;
             SetConfigurationEditable(false);
         }
         catch (Exception ex)
         {
-            isServerRunning = false;
-            runningServerKey = null;
-            StatusTextBlock.Text = "Failed";
-            StatusTextBlock.Foreground = System.Windows.Media.Brushes.OrangeRed;
-            RunStopButton.Content = "Run DHCP Server";
-            RunStopButton.Background = CreateGreenBrush();
-            SetConfigurationEditable(true);
-            AddLog($"Server state update failed: {ex.Message}");
+            if (IsWaitingForDeviceException(ex))
+            {
+                isServerRunning = false;
+                runningServerKey = null;
+                SetWaitingForDeviceState();
+                AddLog($"Server state update deferred: {ex.Message}");
+            }
+            else
+            {
+                isServerRunning = false;
+                runningServerKey = null;
+                StatusTextBlock.Text = "Failed";
+                StatusTextBlock.Foreground = System.Windows.Media.Brushes.OrangeRed;
+                RunStopButton.Content = "Run DHCP Server";
+                RunStopButton.Background = CreateGreenBrush();
+                SetConfigurationEditable(true);
+                AddLog($"Server state update failed: {ex.Message}");
+            }
         }
         finally
         {
@@ -346,6 +392,27 @@ public partial class MainWindow : Window
         GatewayTextBox.IsReadOnly = !editable;
         SaveSettingsButton.IsEnabled = editable;
         LoadSettingsButton.IsEnabled = editable;
+    }
+
+    private void SetWaitingForDeviceState()
+    {
+        StatusTextBlock.Text = "장치 연결 대기";
+        StatusTextBlock.Foreground = System.Windows.Media.Brushes.Goldenrod;
+        RunStopButton.Content = "Stop DHCP Server";
+        RunStopButton.Background = System.Windows.Media.Brushes.IndianRed;
+        SetConfigurationEditable(false);
+    }
+
+    private static bool IsWaitingForDeviceException(Exception ex)
+    {
+        if (ex is SocketException socketException &&
+            socketException.SocketErrorCode == SocketError.AddressNotAvailable)
+        {
+            return true;
+        }
+
+        return ex.Message.Contains("requested address is not valid in its context", StringComparison.OrdinalIgnoreCase)
+            || ex.Message.Contains("요청한 주소는 해당 컨텍스트", StringComparison.OrdinalIgnoreCase);
     }
 
     private NetworkProfile BuildProfileFromInputs()
@@ -530,5 +597,114 @@ public partial class MainWindow : Window
     private static string GetServerKey(NetworkProfile networkProfile)
     {
         return GetProfileKey(networkProfile);
+    }
+
+    private Forms.NotifyIcon CreateTrayIcon()
+    {
+        var contextMenu = new Forms.ContextMenuStrip();
+        contextMenu.Items.Add("열기", null, (_, _) => RestoreFromTray());
+        contextMenu.Items.Add("종료", null, async (_, _) => await ExitFromTrayAsync());
+
+        var iconPath = Environment.ProcessPath ?? Process.GetCurrentProcess().MainModule?.FileName;
+        var icon = !string.IsNullOrWhiteSpace(iconPath)
+            ? System.Drawing.Icon.ExtractAssociatedIcon(iconPath) ?? System.Drawing.SystemIcons.Application
+            : System.Drawing.SystemIcons.Application;
+
+        var notifyIcon = new Forms.NotifyIcon
+        {
+            Icon = icon,
+            Text = "Industrial Camera DHCP Server",
+            Visible = true,
+            ContextMenuStrip = contextMenu
+        };
+
+        notifyIcon.DoubleClick += (_, _) => RestoreFromTray();
+        return notifyIcon;
+    }
+
+    private void HideToTray()
+    {
+        Hide();
+        ShowInTaskbar = false;
+        trayIcon.BalloonTipTitle = "Industrial Camera DHCP Server";
+        trayIcon.BalloonTipText = "프로그램이 종료되지 않고 트레이로 이동했습니다.";
+        trayIcon.ShowBalloonTip(2000);
+    }
+
+    private void RestoreFromTray()
+    {
+        Show();
+        ShowInTaskbar = true;
+        WindowState = WindowState.Normal;
+        Activate();
+    }
+
+    private async Task ExitFromTrayAsync()
+    {
+        allowClose = true;
+        shouldBeRunning = false;
+
+        if (!exitCleanupCompleted)
+        {
+            adapterMonitor.Stop();
+            NetworkChange.NetworkAddressChanged -= OnNetworkConfigurationChanged;
+            NetworkChange.NetworkAvailabilityChanged -= OnNetworkAvailabilityChanged;
+            await server.StopAsync();
+            exitCleanupCompleted = true;
+        }
+
+        Close();
+    }
+
+    private void DisposeTrayIcon()
+    {
+        trayIcon.Visible = false;
+        trayIcon.Dispose();
+    }
+
+    private void PromptForStartupRegistrationIfNeeded()
+    {
+        if (IsRegisteredForStartup())
+        {
+            return;
+        }
+
+        var result = System.Windows.MessageBox.Show(
+            "이 프로그램이 시작프로그램에 등록되어 있지 않습니다.\nWindows 시작 시 자동 실행되도록 등록할까요?",
+            "시작프로그램 등록",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Question);
+
+        if (result != MessageBoxResult.Yes)
+        {
+            return;
+        }
+
+        RegisterForStartup();
+        AddLog("Startup registration added for the current user.");
+    }
+
+    private static bool IsRegisteredForStartup()
+    {
+        using var key = Registry.CurrentUser.OpenSubKey(StartupRunKeyPath, writable: false);
+        var value = key?.GetValue(StartupValueName) as string;
+        return string.Equals(value, BuildStartupCommand(), StringComparison.Ordinal);
+    }
+
+    private static void RegisterForStartup()
+    {
+        using var key = Registry.CurrentUser.CreateSubKey(StartupRunKeyPath);
+        key.SetValue(StartupValueName, BuildStartupCommand());
+    }
+
+    private static string BuildStartupCommand()
+    {
+        var executablePath = Environment.ProcessPath ?? Process.GetCurrentProcess().MainModule?.FileName;
+        if (string.IsNullOrWhiteSpace(executablePath))
+        {
+            throw new InvalidOperationException("Unable to determine the application executable path.");
+        }
+
+        return $"\"{executablePath}\"";
     }
 }
