@@ -193,6 +193,7 @@
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
                         <RowDefinition Height="*" />
                         <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
@@ -202,9 +203,15 @@
                                Foreground="#FF16324F"
                                Text="제어" />
 
-                    <Button Grid.Row="1"
+                    <CheckBox Grid.Row="1"
+                              Margin="0,18,0,10"
+                              IsChecked="{Binding IsAutoRunEnabled, Mode=TwoWay}"
+                              IsEnabled="{Binding IsSettingsEnabled}"
+                              Content="자동실행" />
+
+                    <Button Grid.Row="2"
                             Height="44"
-                            Margin="0,18,0,10"
+                            Margin="0,0,0,10"
                             Command="{Binding RunStopCommand}"
                             IsEnabled="{Binding IsRunStopEnabled}"
                             Background="{Binding RunStopBackground}"
@@ -212,7 +219,7 @@
                             FontWeight="SemiBold"
                             Content="{Binding RunStopContent}" />
 
-                    <UniformGrid Grid.Row="2"
+                    <UniformGrid Grid.Row="3"
                                  Columns="2"
                                  Margin="0,0,0,12">
                         <Button Height="38"
@@ -227,7 +234,7 @@
                                 Content="설정 불러오기" />
                     </UniformGrid>
 
-                    <Border Grid.Row="3"
+                    <Border Grid.Row="4"
                             Padding="12"
                             CornerRadius="12"
                             Background="#FFF6F8FB"
@@ -262,7 +269,7 @@
                         </Grid>
                     </Border>
 
-                    <TextBlock Grid.Row="4"
+                    <TextBlock Grid.Row="5"
                                Margin="0,12,0,0"
                                TextWrapping="Wrap"
                                Foreground="#FF526579"

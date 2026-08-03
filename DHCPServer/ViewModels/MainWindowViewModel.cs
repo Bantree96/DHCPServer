@@ -43,6 +43,7 @@ public sealed class MainWindowViewModel : ObservableObject
     private bool isAdapterSelectionEnabled = true;
     private bool isConfigurationReadOnly;
     private bool isSettingsEnabled = true;
+    private bool isAutoRunEnabled;
     private string adapterListSignature = string.Empty;
     private bool shouldBeRunning;
     private bool isApplyingState;
@@ -241,6 +242,15 @@ public sealed class MainWindowViewModel : ObservableObject
     }
 
     /// <summary>
+    /// 프로그램 시작 시 DHCP 서버를 자동으로 실행할지 여부입니다.
+    /// </summary>
+    public bool IsAutoRunEnabled
+    {
+        get => isAutoRunEnabled;
+        set => SetProperty(ref isAutoRunEnabled, value);
+    }
+
+    /// <summary>
     /// 창이 로드될 때 초기화 작업을 실행하는 명령입니다.
     /// </summary>
     public IAsyncRelayCommand LoadedCommand { get; }
@@ -305,8 +315,9 @@ public sealed class MainWindowViewModel : ObservableObject
         SetConfigurationEditable(true);
         UpdateStatusVisual();
 
-        if (shouldBeRunning)
+        if (IsAutoRunEnabled)
         {
+            shouldBeRunning = true;
             await ApplyDesiredServerStateAsync();
         }
     }
@@ -1130,6 +1141,7 @@ public sealed class MainWindowViewModel : ObservableObject
         CaptureCurrentEditorSettings();
         var settingsFile = new ServerSettingsFile
         {
+            AutoRun = IsAutoRunEnabled,
             Adapters = Adapters.Select(adapter =>
             {
                 var saved = adapterSettings.GetValueOrDefault(adapter.AdapterName);
@@ -1186,7 +1198,7 @@ public sealed class MainWindowViewModel : ObservableObject
             }
         }
 
-        shouldBeRunning = settings.Adapters.Any(static x => x.AutoRun);
+        IsAutoRunEnabled = settings.AutoRun;
         RefreshAdapterSelectionList(preferSavedSelections: true);
         var firstAutoRun = settings.Adapters.FirstOrDefault(static x => x.AutoRun)?.AdapterName;
         var targetAdapterName = firstAutoRun ?? settings.Adapters.FirstOrDefault()?.AdapterName;
