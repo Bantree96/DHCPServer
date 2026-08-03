@@ -30,6 +30,16 @@ public sealed class AdapterOption
     public IPAddress? Gateway { get; init; }
 
     /// <summary>
+    /// 네트워크 어댑터의 IPv4 주소가 고정 IP로 설정되어 있는지 여부입니다.
+    /// </summary>
+    public bool IsStaticIp { get; init; }
+
+    /// <summary>
+    /// Windows가 네트워크 어댑터에 할당한 IPv4 인터페이스 번호입니다.
+    /// </summary>
+    public int InterfaceIndex { get; init; }
+
+    /// <summary>
     /// 네트워크 어댑터의 연결 상태입니다.
     /// </summary>
     public required string Status { get; init; }

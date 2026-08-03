@@ -7,12 +7,15 @@ namespace DHCPServer.Services;
 
 public sealed class DhcpServerEngine : IAsyncDisposable
 {
+    private static readonly object listenerRegistryLock = new();
+    private static int activeListenerCount;
     private readonly ConcurrentDictionary<string, LeaseRecord> leases = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, ConnectionState> connectionStates = new(StringComparer.OrdinalIgnoreCase);
     private readonly object poolLock = new();
     private CancellationTokenSource? cts;
     private Task? serverTask;
     private UdpClient? listener;
+    private bool isListenerRegistered;
 
     public bool IsRunning => serverTask is { IsCompleted: false };
 
@@ -27,14 +30,31 @@ public sealed class DhcpServerEngine : IAsyncDisposable
         }
 
         cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        SocketBindDiagnostics.ThrowIfUdpPortAlreadyInUse(options.ServerAddress, 67);
+        if (!HasActiveApplicationListener())
+        {
+            SocketBindDiagnostics.ThrowIfUdpPortAlreadyInUse(options.ServerAddress, 67);
+        }
 
+        var isWildcardBinding = false;
         try
         {
-            listener = new UdpClient(AddressFamily.InterNetwork);
-            listener.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
-            listener.EnableBroadcast = true;
-            listener.Client.Bind(new IPEndPoint(options.ServerAddress, 67));
+            listener = CreateListener();
+            try
+            {
+                listener.Client.Bind(new IPEndPoint(options.ServerAddress, 67));
+            }
+            catch (SocketException ex) when (ex.SocketErrorCode == SocketError.AddressNotAvailable)
+            {
+                listener.Dispose();
+                if (!HasActiveApplicationListener())
+                {
+                    SocketBindDiagnostics.ThrowIfUdpPortAlreadyInUse(IPAddress.Any, 67);
+                }
+
+                listener = CreateListener();
+                listener.Client.Bind(new IPEndPoint(IPAddress.Any, 67));
+                isWildcardBinding = true;
+            }
         }
         catch (Exception ex)
         {
@@ -47,9 +67,73 @@ public sealed class DhcpServerEngine : IAsyncDisposable
                 ex);
         }
 
+        RegisterApplicationListener();
+
+        if (isWildcardBinding)
+        {
+            Log($"어댑터 연결 해제 상태이므로 모든 IPv4 주소에서 DHCP 요청을 대기합니다. 어댑터={options.AdapterName}, 설정 IP={options.ServerAddress}");
+        }
+
         Log($"DHCP 서버가 시작되었습니다. 어댑터={options.AdapterName}, 서버={options.ServerAddress}");
         serverTask = RunAsync(listener, options, cts.Token);
         await Task.CompletedTask;
+    }
+
+    /// <summary>
+    /// 현재 프로세스에서 UDP 67 포트를 사용하는 DHCP 수신기가 있는지 확인합니다.
+    /// </summary>
+    private static bool HasActiveApplicationListener()
+    {
+        lock (listenerRegistryLock)
+        {
+            return activeListenerCount > 0;
+        }
+    }
+
+    /// <summary>
+    /// 현재 DHCP 수신기를 애플리케이션 내부 수신기 목록에 등록합니다.
+    /// </summary>
+    private void RegisterApplicationListener()
+    {
+        lock (listenerRegistryLock)
+        {
+            if (isListenerRegistered)
+            {
+                return;
+            }
+
+            activeListenerCount++;
+            isListenerRegistered = true;
+        }
+    }
+
+    /// <summary>
+    /// 현재 DHCP 수신기를 애플리케이션 내부 수신기 목록에서 해제합니다.
+    /// </summary>
+    private void UnregisterApplicationListener()
+    {
+        lock (listenerRegistryLock)
+        {
+            if (!isListenerRegistered)
+            {
+                return;
+            }
+
+            activeListenerCount--;
+            isListenerRegistered = false;
+        }
+    }
+
+    /// <summary>
+    /// DHCP 요청을 수신하고 브로드캐스트 응답을 전송할 IPv4 UDP 소켓을 생성합니다.
+    /// </summary>
+    private static UdpClient CreateListener()
+    {
+        var udpClient = new UdpClient(AddressFamily.InterNetwork);
+        udpClient.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
+        udpClient.Client.SetSocketOption(SocketOptionLevel.IP, SocketOptionName.PacketInformation, true);
+        udpClient.EnableBroadcast = true;
+        return udpClient;
     }
 
     public async Task StopAsync()
@@ -61,6 +145,7 @@ public sealed class DhcpServerEngine : IAsyncDisposable
 
         cts.Cancel();
         listener?.Dispose();
+        UnregisterApplicationListener();
 
         if (serverTask is not null)
         {
@@ -85,14 +170,26 @@ public sealed class DhcpServerEngine : IAsyncDisposable
         await StopAsync();
     }
 
-    private async Task RunAsync(UdpClient udpClient, DhcpServerOptions options, CancellationToken cancellationToken)
+    /// <summary>
+    /// 지정한 어댑터로 수신된 DHCP 요청만 처리합니다.
+    /// </summary>
+    private async Task RunAsync(
+        UdpClient udpClient,
+        DhcpServerOptions options,
+        CancellationToken cancellationToken)
     {
+        var receiveBuffer = new byte[ushort.MaxValue];
+        EndPoint remoteEndPoint = new IPEndPoint(IPAddress.Any, 0);
         while (!cancellationToken.IsCancellationRequested)
         {
-            UdpReceiveResult result;
+            SocketReceiveMessageFromResult result;
             try
             {
-                result = await udpClient.ReceiveAsync(cancellationToken);
+                result = await udpClient.Client.ReceiveMessageFromAsync(
+                    receiveBuffer,
+                    SocketFlags.None,
+                    remoteEndPoint,
+                    cancellationToken);
             }
             catch (OperationCanceledException)
             {
@@ -103,10 +200,15 @@ public sealed class DhcpServerEngine : IAsyncDisposable
                 break;
             }
 
+            if (result.PacketInformation.Interface != options.InterfaceIndex)
+            {
+                continue;
+            }
+
             DhcpPacket packet;
             try
             {
-                packet = DhcpPacket.Parse(result.Buffer, result.Buffer.Length);
+                packet = DhcpPacket.Parse(receiveBuffer, result.ReceivedBytes);
             }
             catch (Exception)
             {

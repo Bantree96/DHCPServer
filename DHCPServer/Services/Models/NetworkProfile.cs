@@ -10,6 +10,11 @@ public sealed class NetworkProfile
     public required string AdapterName { get; init; }
 
     /// <summary>
+    /// DHCP 요청을 구분할 Windows IPv4 인터페이스 번호입니다.
+    /// </summary>
+    public int InterfaceIndex { get; init; }
+
+    /// <summary>
     /// DHCP 서버가 사용할 IPv4 주소입니다.
     /// </summary>
     public required IPAddress Address { get; init; }

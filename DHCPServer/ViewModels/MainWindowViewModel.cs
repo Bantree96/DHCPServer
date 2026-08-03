@@ -755,10 +755,10 @@ public sealed class MainWindowViewModel : ObservableObject
                     continue;
                 }
 
-                if (!string.Equals(adapter.Status, $"Up", StringComparison.OrdinalIgnoreCase))
+                if (!adapter.IsStaticIp)
                 {
                     await StopServerForAdapterAsync(adapterName);
-                    AddLog($"어댑터가 연결되지 않아 DHCP 서버를 시작하지 않습니다: {adapter.AdapterName}");
+                    AddLog($"어댑터가 고정 IP(Static)로 설정되지 않아 DHCP 서버를 시작하지 않습니다: {adapter.AdapterName}");
                     continue;
                 }
 
@@ -776,6 +776,7 @@ public sealed class MainWindowViewModel : ObservableObject
                 await engine.StartAsync(new DhcpServerOptions
                 {
                     AdapterName = targetProfile.AdapterName,
+                    InterfaceIndex = targetProfile.InterfaceIndex,
                     ServerAddress = targetProfile.Address,
                     SubnetMask = targetProfile.Mask,
                     PoolStart = targetProfile.PoolStart,
@@ -892,6 +893,7 @@ public sealed class MainWindowViewModel : ObservableObject
         return new NetworkProfile
         {
             AdapterName = adapter.AdapterName,
+            InterfaceIndex = adapter.InterfaceIndex,
             Address = adapter.Address,
             Mask = adapter.Mask,
             PoolStart = ParseIPv4(saved?.PoolStart ?? defaultPool.PoolStart, $"할당 시작 IP"),
@@ -1102,7 +1104,7 @@ public sealed class MainWindowViewModel : ObservableObject
     private static string BuildAdapterListSignature(IReadOnlyList<AdapterOption> items)
     {
         return string.Join($"||", items.Select(static x =>
-            $"{x.AdapterName}|{x.DisplayName}|{x.Address}|{x.Mask}|{x.Gateway}|{x.Status}|{x.MacAddress}"));
+            $"{x.AdapterName}|{x.DisplayName}|{x.Address}|{x.Mask}|{x.Gateway}|{x.IsStaticIp}|{x.InterfaceIndex}|{x.Status}|{x.MacAddress}"));
     }
 
     /// <summary>

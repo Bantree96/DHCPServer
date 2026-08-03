@@ -25,6 +25,7 @@ public static class NetworkProfileDetector
             {
                 nic.Adapter,
                 DhcpEnabled = nic.Properties.GetIPv4Properties()?.IsDhcpEnabled ?? false,
+                InterfaceIndex = nic.Properties.GetIPv4Properties()?.Index ?? 0,
                 IPv4 = nic.Properties.UnicastAddresses
                     .Where(static ip => ip.Address.AddressFamily == AddressFamily.InterNetwork && ip.IPv4Mask is not null)
                     .OrderBy(static ip => ip.Address.ToString().StartsWith("169.254.", StringComparison.Ordinal) ? 1 : 0)
@@ -49,6 +50,8 @@ public static class NetworkProfileDetector
                 Address = x.IPv4?.Address,
                 Mask = x.IPv4?.IPv4Mask,
                 Gateway = x.Gateway,
+                IsStaticIp = !x.DhcpEnabled,
+                InterfaceIndex = x.InterfaceIndex,
                 Status = x.Adapter.OperationalStatus.ToString(),
                 MacAddress = FormatMacAddress(x.Adapter.GetPhysicalAddress())
             })
