@@ -1,8 +1,9 @@
+using DHCPServer.Services.Models;
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
 
-namespace DHCPServer;
+namespace DHCPServer.Services;
 
 public static class NetworkProfileDetector
 {

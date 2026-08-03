@@ -1,6 +1,6 @@
 using System.Net;
 
-namespace DHCPServer;
+namespace DHCPServer.Services.Models;
 
 public sealed class AdapterOption
 {

@@ -1,7 +1,7 @@
 using System.Net;
 using System.Net.NetworkInformation;
 
-namespace DHCPServer;
+namespace DHCPServer.Services;
 
 internal static class SocketBindDiagnostics
 {

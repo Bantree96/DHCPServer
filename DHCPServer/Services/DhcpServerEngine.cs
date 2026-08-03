@@ -1,8 +1,9 @@
+using DHCPServer.Services.Models;
 using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
 
-namespace DHCPServer;
+namespace DHCPServer.Services;
 
 public sealed class DhcpServerEngine : IAsyncDisposable
 {

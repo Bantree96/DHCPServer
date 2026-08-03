@@ -1,8 +1,9 @@
+using DHCPServer.Services.Models;
 using System.Buffers.Binary;
 using System.IO;
 using System.Net;
 
-namespace DHCPServer;
+namespace DHCPServer.Services;
 
 public sealed class DhcpPacket
 {

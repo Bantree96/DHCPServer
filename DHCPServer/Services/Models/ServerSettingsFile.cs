@@ -1,4 +1,4 @@
-namespace DHCPServer;
+namespace DHCPServer.Services.Models;
 
 public sealed class ServerSettingsFile
 {

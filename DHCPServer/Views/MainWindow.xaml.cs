@@ -1,3 +1,5 @@
+using DHCPServer.Services;
+using DHCPServer.Services.Models;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Diagnostics;
@@ -10,7 +12,7 @@ using System.Windows.Threading;
 using Microsoft.Win32;
 using Forms = System.Windows.Forms;
 
-namespace DHCPServer;
+namespace DHCPServer.Views;
 
 public partial class MainWindow : Window
 {
