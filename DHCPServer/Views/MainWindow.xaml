@@ -1,14 +1,21 @@
 <Window x:Class="DHCPServer.Views.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:i="http://schemas.microsoft.com/xaml/behaviors"
         Title="산업용 카메라 DHCP 서버 v0.1"
         Width="960"
         Height="860"
         MinWidth="820"
         MinHeight="560"
-        Loaded="Window_Loaded"
-        Closing="Window_Closing"
         Background="#FFF4F7FB">
+    <i:Interaction.Triggers>
+        <i:EventTrigger EventName="Loaded">
+            <i:InvokeCommandAction Command="{Binding LoadedCommand}" />
+        </i:EventTrigger>
+        <i:EventTrigger EventName="Closing">
+            <i:InvokeCommandAction Command="{Binding ClosingCommand}" />
+        </i:EventTrigger>
+    </i:Interaction.Triggers>
     <Grid Margin="20">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
@@ -45,11 +52,10 @@
                         <TextBlock FontSize="12"
                                    Foreground="#FFD3E2F2"
                                    Text="상태" />
-                        <TextBlock x:Name="StatusTextBlock"
-                                   FontSize="22"
+                        <TextBlock FontSize="22"
                                    FontWeight="Bold"
-                                   Foreground="#FF8BE28B"
-                                   Text="준비됨" />
+                                   Foreground="{Binding StatusForeground}"
+                                   Text="{Binding StatusText}" />
                     </StackPanel>
                 </Border>
             </Grid>
@@ -92,12 +98,12 @@
                                VerticalAlignment="Center"
                                Foreground="#FF526579"
                                Text="설정 대상 어댑터" />
-                    <ComboBox x:Name="AdapterComboBox"
-                              Grid.Row="1"
+                    <ComboBox Grid.Row="1"
                               Grid.Column="1"
                               Margin="0,18,0,8"
                               DisplayMemberPath="DisplayName"
-                              SelectionChanged="AdapterComboBox_SelectionChanged"
+                              ItemsSource="{Binding Adapters}"
+                              SelectedItem="{Binding SelectedAdapter, Mode=TwoWay}"
                               IsEnabled="True" />
 
                     <TextBlock Grid.Row="2"
@@ -105,10 +111,10 @@
                                VerticalAlignment="Center"
                                Foreground="#FF526579"
                                Text="현재 IP" />
-                    <TextBox x:Name="ServerIpTextBox"
-                             Grid.Row="2"
+                    <TextBox Grid.Row="2"
                              Grid.Column="1"
                              Margin="0,6,0,8"
+                             Text="{Binding ServerIp, Mode=OneWay}"
                              IsReadOnly="True" />
 
                     <TextBlock Grid.Row="3"
@@ -116,10 +122,10 @@
                                VerticalAlignment="Center"
                                Foreground="#FF526579"
                                Text="서브넷 마스크" />
-                    <TextBox x:Name="SubnetMaskTextBox"
-                             Grid.Row="3"
+                    <TextBox Grid.Row="3"
                              Grid.Column="1"
                              Margin="0,6,0,8"
+                             Text="{Binding SubnetMask, Mode=OneWay}"
                              IsReadOnly="True" />
 
                     <TextBlock Grid.Row="4"
@@ -127,20 +133,22 @@
                                VerticalAlignment="Center"
                                Foreground="#FF526579"
                                Text="할당 시작 IP" />
-                    <TextBox x:Name="PoolStartTextBox"
-                             Grid.Row="4"
+                    <TextBox Grid.Row="4"
                              Grid.Column="1"
-                             Margin="0,6,0,8" />
+                             Margin="0,6,0,8"
+                             IsReadOnly="{Binding IsConfigurationReadOnly}"
+                             Text="{Binding PoolStart, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
 
                     <TextBlock Grid.Row="5"
                                Margin="0,6,0,8"
                                VerticalAlignment="Center"
                                Foreground="#FF526579"
                                Text="할당 끝 IP" />
-                    <TextBox x:Name="PoolEndTextBox"
-                             Grid.Row="5"
+                    <TextBox Grid.Row="5"
                              Grid.Column="1"
-                             Margin="0,6,0,8" />
+                             Margin="0,6,0,8"
+                             IsReadOnly="{Binding IsConfigurationReadOnly}"
+                             Text="{Binding PoolEnd, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
                 </Grid>
             </Border>
 
@@ -162,28 +170,28 @@
                                Foreground="#FF16324F"
                                Text="제어" />
 
-                    <Button x:Name="RunStopButton"
-                            Grid.Row="1"
+                    <Button Grid.Row="1"
                             Height="44"
                             Margin="0,18,0,10"
-                            Click="RunStopButton_Click"
-                            Background="#FF1B7F5A"
+                            Command="{Binding RunStopCommand}"
+                            IsEnabled="{Binding IsRunStopEnabled}"
+                            Background="{Binding RunStopBackground}"
                             Foreground="White"
                             FontWeight="SemiBold"
-                            Content="DHCP 서버 실행" />
+                            Content="{Binding RunStopContent}" />
 
                     <UniformGrid Grid.Row="2"
                                  Columns="2"
                                  Margin="0,0,0,12">
-                        <Button x:Name="SaveSettingsButton"
-                                Height="38"
+                        <Button Height="38"
                                 Margin="0,0,6,0"
-                                Click="SaveSettingsButton_Click"
+                                Command="{Binding SaveSettingsCommand}"
+                                IsEnabled="{Binding IsSettingsEnabled}"
                                 Content="설정 저장" />
-                        <Button x:Name="LoadSettingsButton"
-                                Height="38"
+                        <Button Height="38"
                                 Margin="6,0,0,0"
-                                Click="LoadSettingsButton_Click"
+                                Command="{Binding LoadSettingsCommand}"
+                                IsEnabled="{Binding IsSettingsEnabled}"
                                 Content="설정 불러오기" />
                     </UniformGrid>
 
@@ -206,7 +214,18 @@
                             <ScrollViewer Grid.Row="1"
                                           Margin="0,10,0,0"
                                           VerticalScrollBarVisibility="Auto">
-                                <StackPanel x:Name="AdapterSelectionPanel" />
+                                <ItemsControl ItemsSource="{Binding AdapterSelections}"
+                                              IsEnabled="{Binding IsAdapterSelectionEnabled}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <CheckBox Margin="0,0,0,8"
+                                                      Content="{Binding DisplayName}"
+                                                      IsChecked="{Binding IsSelected, Mode=TwoWay}"
+                                                      Command="{Binding DataContext.AdapterSelectionChangedCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                      CommandParameter="{Binding}" />
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
                             </ScrollViewer>
                         </Grid>
                     </Border>
@@ -235,11 +254,11 @@
                            Foreground="#FF16324F"
                            Text="활동 로그" />
 
-                <ListBox x:Name="LogListBox"
-                         Grid.Row="1"
+                <ListBox Grid.Row="1"
                          Margin="0,16,0,0"
                          FontFamily="Consolas"
-                         FontSize="13" />
+                         FontSize="13"
+                         ItemsSource="{Binding Logs}" />
             </Grid>
         </Border>
     </Grid>
