@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 
@@ -27,12 +26,27 @@ public sealed class DhcpServerEngine : IAsyncDisposable
         }
 
         cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        listener = new UdpClient(AddressFamily.InterNetwork);
-        listener.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
-        listener.EnableBroadcast = true;
-        listener.Client.Bind(new IPEndPoint(options.ServerAddress, 67));
+        SocketBindDiagnostics.ThrowIfUdpPortAlreadyInUse(options.ServerAddress, 67);
 
-        Log($"DHCP listener started on UDP 67. Adapter={options.AdapterName}, Server={options.ServerAddress}");
+        try
+        {
+            listener = new UdpClient(AddressFamily.InterNetwork);
+            listener.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
+            listener.EnableBroadcast = true;
+            listener.Client.Bind(new IPEndPoint(options.ServerAddress, 67));
+        }
+        catch (Exception ex)
+        {
+            listener?.Dispose();
+            listener = null;
+            cts.Dispose();
+            cts = null;
+            throw new InvalidOperationException(
+                SocketBindDiagnostics.BuildBindFailureMessage(options.ServerAddress, 67, ex),
+                ex);
+        }
+
+        Log($"DHCP 서버가 시작되었습니다. 어댑터={options.AdapterName}, 서버={options.ServerAddress}");
         serverTask = RunAsync(listener, options, cts.Token);
         await Task.CompletedTask;
     }
@@ -62,7 +76,7 @@ public sealed class DhcpServerEngine : IAsyncDisposable
         listener = null;
         cts.Dispose();
         cts = null;
-        Log("DHCP listener stopped.");
+        Log("DHCP 서버가 종료되었습니다.");
     }
 
     public async ValueTask DisposeAsync()
@@ -93,9 +107,8 @@ public sealed class DhcpServerEngine : IAsyncDisposable
             {
                 packet = DhcpPacket.Parse(result.Buffer, result.Buffer.Length);
             }
-            catch (Exception ex)
+            catch (Exception)
             {
-                Log($"Ignored invalid packet: {ex.Message}");
                 continue;
             }
 
@@ -104,7 +117,6 @@ public sealed class DhcpServerEngine : IAsyncDisposable
 
             if (messageType is null)
             {
-                Log($"Ignored packet without DHCP message type from {macAddress}");
                 continue;
             }
 
@@ -112,22 +124,16 @@ public sealed class DhcpServerEngine : IAsyncDisposable
             {
                 case DhcpMessageType.Discover:
                     ResetConnectionStateForNewTransaction(macAddress, packet.TransactionId);
-                    LogDhcpStep(packet.TransactionId, macAddress, "Discover received");
                     var offeredLease = GetOrCreateLease(packet, options);
-                    LogDhcpStep(packet.TransactionId, macAddress, $"Offer prepared for {offeredLease.Address}");
                     await ReplyAsync(udpClient, packet, DhcpMessageType.Offer, offeredLease.Address, options, cancellationToken);
-                    LogDhcpStep(packet.TransactionId, macAddress, $"Offer sent to {offeredLease.Address}");
                     LogConnectionAttempt(macAddress, offeredLease.Address, packet.TransactionId);
                     break;
 
                 case DhcpMessageType.Request:
                     ResetConnectionStateForNewTransaction(macAddress, packet.TransactionId);
-                    LogDhcpStep(packet.TransactionId, macAddress, "Request received");
                     var requestedAddress = packet.RequestedIpAddress ?? GetOrCreateLease(packet, options).Address;
                     var lease = GetOrCreateLease(packet, options, requestedAddress);
-                    LogDhcpStep(packet.TransactionId, macAddress, $"ACK prepared for {lease.Address}");
                     await ReplyAsync(udpClient, packet, DhcpMessageType.Ack, lease.Address, options, cancellationToken);
-                    LogDhcpStep(packet.TransactionId, macAddress, $"ACK sent to {lease.Address}");
                     LogConnectionCompleted(macAddress, lease.Address, packet.TransactionId);
                     break;
 
@@ -211,7 +217,7 @@ public sealed class DhcpServerEngine : IAsyncDisposable
             }
         }
 
-        throw new InvalidOperationException("No DHCP addresses are available in the configured pool.");
+        throw new InvalidOperationException("설정된 DHCP 할당 범위에서 사용할 수 있는 주소가 없습니다.");
     }
 
     private void CleanupExpiredLeases()
@@ -231,32 +237,13 @@ public sealed class DhcpServerEngine : IAsyncDisposable
         LogReceived?.Invoke($"[{DateTime.Now:HH:mm:ss}] {message}");
     }
 
-    private void LogDhcpStep(uint transactionId, string macAddress, string step)
-    {
-        var state = connectionStates.GetOrAdd(macAddress, static _ => new ConnectionState());
-        if (state.LastTransactionId != transactionId)
-        {
-            state.LastTransactionId = transactionId;
-            state.TransactionStartTicks = Stopwatch.GetTimestamp();
-        }
-
-        if (state.TransactionStartTicks == 0)
-        {
-            state.TransactionStartTicks = Stopwatch.GetTimestamp();
-        }
-
-        var elapsed = Stopwatch.GetElapsedTime(state.TransactionStartTicks).TotalMilliseconds;
-        Log($"DHCP xid=0x{transactionId:X8} +{elapsed:0.0}ms {step} ({macAddress})");
-    }
-
     private void ResetConnectionStateForNewTransaction(string macAddress, uint transactionId)
     {
         connectionStates.AddOrUpdate(
             macAddress,
             static (_, xid) => new ConnectionState
             {
-                LastTransactionId = xid,
-                TransactionStartTicks = Stopwatch.GetTimestamp()
+                LastTransactionId = xid
             },
             static (_, existing, xid) =>
             {
@@ -267,8 +254,7 @@ public sealed class DhcpServerEngine : IAsyncDisposable
 
                 return new ConnectionState
                 {
-                    LastTransactionId = xid,
-                    TransactionStartTicks = Stopwatch.GetTimestamp()
+                    LastTransactionId = xid
                 };
             },
             transactionId);
@@ -285,7 +271,7 @@ public sealed class DhcpServerEngine : IAsyncDisposable
         state.LastTransactionId = transactionId;
         state.AttemptLogged = true;
         state.LastAddress = address;
-        Log($"Connection attempt: {macAddress} -> {address}");
+        Log($"연결 시도: {macAddress} -> {address}");
     }
 
     private void LogConnectionCompleted(string macAddress, IPAddress address, uint transactionId)
@@ -301,15 +287,13 @@ public sealed class DhcpServerEngine : IAsyncDisposable
         }
 
         state.CompletedLogged = true;
-        Log($"Connection completed: {macAddress} -> {address}");
+        Log($"연결 완료: {macAddress} -> {address}");
         ConnectionCompleted?.Invoke(macAddress, address);
     }
 
     private sealed class ConnectionState
     {
         public uint LastTransactionId { get; set; }
-
-        public long TransactionStartTicks { get; set; }
 
         public bool AttemptLogged { get; set; }
 

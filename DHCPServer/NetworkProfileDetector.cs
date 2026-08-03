@@ -11,25 +11,8 @@ public static class NetworkProfileDetector
     private static readonly IPAddress DefaultPoolStart = IPAddress.Parse("192.168.0.101");
     private static readonly IPAddress DefaultPoolEnd = IPAddress.Parse("192.168.0.235");
 
-    /// <summary>
-    /// Returns the adapter list shown in the UI.
-    ///
-    /// Important behavior:
-    /// 1. We still inspect the real NICs from Windows so the user can choose a physical port.
-    /// 2. If a saved JSON setting exists for a specific adapter, we treat that saved IP/mask as the
-    ///    adapter's preferred working address inside this app.
-    /// 3. That means a NIC currently sitting on a fallback LLA address such as 169.254.x.x will no longer
-    ///    force the UI back to that range when the user already saved a manual DHCP server address.
-    ///
-    /// In other words:
-    /// - "system IPv4" tells us what Windows currently has
-    /// - "saved IPv4" tells us what this app wants to use
-    /// - saved IPv4 wins when it is valid and belongs to the same adapter
-    /// </summary>
     public static IReadOnlyList<AdapterOption> GetAvailableAdapters()
     {
-        var savedSettings = SettingsStore.Load();
-
         return NetworkInterface.GetAllNetworkInterfaces()
             .Where(static nic =>
                 nic.NetworkInterfaceType != NetworkInterfaceType.Loopback &&
@@ -37,12 +20,11 @@ public static class NetworkProfileDetector
             .Select(nic => new
             {
                 Adapter = nic,
+                DhcpEnabled = nic.GetIPProperties().GetIPv4Properties()?.IsDhcpEnabled ?? false,
                 IPv4 = nic.GetIPProperties().UnicastAddresses
                     .Where(static ip => ip.Address.AddressFamily == AddressFamily.InterNetwork && ip.IPv4Mask is not null)
                     .OrderBy(static ip => ip.Address.ToString().StartsWith("169.254.", StringComparison.Ordinal) ? 1 : 0)
-                    .FirstOrDefault(),
-                PreferredAddress = GetConfiguredAddressForAdapter(savedSettings, nic.Name),
-                PreferredMask = GetConfiguredMaskForAdapter(savedSettings, nic.Name)
+                    .FirstOrDefault()
             })
             .OrderByDescending(static x => x.Adapter.Description.Contains("I210", StringComparison.OrdinalIgnoreCase))
             .ThenByDescending(static x => x.Adapter.NetworkInterfaceType == NetworkInterfaceType.Ethernet)
@@ -53,10 +35,10 @@ public static class NetworkProfileDetector
                 DisplayName = BuildDisplayName(
                     x.Adapter.Name,
                     x.Adapter.OperationalStatus,
-                    x.PreferredAddress ?? x.IPv4?.Address,
-                    x.PreferredAddress is not null),
-                Address = x.PreferredAddress ?? x.IPv4?.Address,
-                Mask = x.PreferredMask ?? x.IPv4?.IPv4Mask,
+                    x.IPv4?.Address,
+                    x.DhcpEnabled),
+                Address = x.IPv4?.Address,
+                Mask = x.IPv4?.IPv4Mask,
                 Status = x.Adapter.OperationalStatus.ToString(),
                 MacAddress = FormatMacAddress(x.Adapter.GetPhysicalAddress())
             })
@@ -77,32 +59,38 @@ public static class NetworkProfileDetector
 
     public static NetworkProfile CreateFromAdapter(AdapterOption chosen)
     {
-        var address = ShouldUseFixedCameraDefaults(chosen.Address)
-            ? DefaultServerAddress
-            : chosen.Address!;
-        var mask = ShouldUseFixedCameraDefaults(chosen.Address) || chosen.Mask is null
-            ? DefaultSubnetMask
-            : chosen.Mask;
+        var address = chosen.Address ?? DefaultServerAddress;
+        var mask = chosen.Mask ?? DefaultSubnetMask;
         var network = GetNetwork(address, mask);
         var broadcast = GetBroadcast(network, mask);
         var firstHost = Increment(network, 1);
-        var poolStart = Increment(network, 100);
-        var poolEnd = Decrement(broadcast, 20);
+        var lastHost = Decrement(broadcast, 1);
+        var poolStart = firstHost;
+        var poolEnd = lastHost;
 
-        if (Compare(poolStart, poolEnd) >= 0)
+        if (Compare(firstHost, lastHost) < 0)
         {
-            poolStart = Increment(firstHost, 1);
-            poolEnd = Decrement(broadcast, 1);
+            var leftCount = Math.Max(0, Compare(address, firstHost) >= 0
+                ? ToUInt32(address) - ToUInt32(firstHost)
+                : 0);
+            var rightCount = Math.Max(0, Compare(lastHost, address) >= 0
+                ? ToUInt32(lastHost) - ToUInt32(address)
+                : 0);
+
+            if (leftCount >= rightCount && Compare(firstHost, address) < 0)
+            {
+                poolEnd = Decrement(address, 1);
+            }
+            else if (Compare(address, lastHost) < 0)
+            {
+                poolStart = Increment(address, 1);
+            }
         }
 
-        if (address.Equals(poolStart))
+        if (Compare(poolStart, poolEnd) > 0)
         {
-            poolStart = Increment(poolStart, 1);
-        }
-
-        if (address.Equals(poolEnd))
-        {
-            poolEnd = Decrement(poolEnd, 1);
+            poolStart = DefaultPoolStart;
+            poolEnd = DefaultPoolEnd;
         }
 
         return new NetworkProfile
@@ -120,7 +108,7 @@ public static class NetworkProfileDetector
     {
         return new NetworkProfile
         {
-            AdapterName = "Fallback",
+            AdapterName = "기본 어댑터",
             Address = DefaultServerAddress,
             Mask = DefaultSubnetMask,
             PoolStart = DefaultPoolStart,
@@ -129,53 +117,21 @@ public static class NetworkProfileDetector
         };
     }
 
-    private static bool ShouldUseFixedCameraDefaults(IPAddress? address)
+    private static string BuildDisplayName(string name, OperationalStatus status, IPAddress? address, bool dhcpEnabled)
     {
-        if (address is null)
+        var ipText = address is null ? "IPv4 없음" : address.ToString();
+        var statusText = status switch
         {
-            return true;
-        }
-
-        return address.ToString().StartsWith("169.254.", StringComparison.Ordinal);
-    }
-
-    private static string BuildDisplayName(string name, OperationalStatus status, IPAddress? address, bool isConfigured)
-    {
-        var ipText = address is null ? "No IPv4" : address.ToString();
-        var sourceLabel = isConfigured ? "Configured" : "Detected";
-        return $"{name} [{status}] ({ipText}, {sourceLabel})";
-    }
-
-    private static IPAddress? GetConfiguredAddressForAdapter(ServerSettingsFile? settings, string adapterName)
-    {
-        if (settings is null ||
-            !string.Equals(settings.AdapterName, adapterName, StringComparison.OrdinalIgnoreCase))
-        {
-            return null;
-        }
-
-        return TryParseIPv4(settings.ServerIp);
-    }
-
-    private static IPAddress? GetConfiguredMaskForAdapter(ServerSettingsFile? settings, string adapterName)
-    {
-        if (settings is null ||
-            !string.Equals(settings.AdapterName, adapterName, StringComparison.OrdinalIgnoreCase))
-        {
-            return null;
-        }
-
-        return TryParseIPv4(settings.SubnetMask);
-    }
-
-    private static IPAddress? TryParseIPv4(string? value)
-    {
-        if (!IPAddress.TryParse(value, out var address) || address.AddressFamily != AddressFamily.InterNetwork)
-        {
-            return null;
-        }
-
-        return address;
+            OperationalStatus.Up => "연결됨",
+            OperationalStatus.Down => "연결 안 됨",
+            OperationalStatus.Dormant => "대기 중",
+            OperationalStatus.NotPresent => "장치 없음",
+            OperationalStatus.LowerLayerDown => "하위 연결 끊김",
+            OperationalStatus.Testing => "테스트 중",
+            _ => status.ToString()
+        };
+        var configLabel = dhcpEnabled ? "DHCP" : "고정 IP";
+        return $"{name} [{statusText}] ({ipText}, {configLabel})";
     }
 
     private static string? FormatMacAddress(PhysicalAddress address)
@@ -219,6 +175,11 @@ public static class NetworkProfileDetector
         var number = BitConverter.ToUInt32(bytes.Reverse().ToArray(), 0);
         number -= (uint)value;
         return new IPAddress(BitConverter.GetBytes(number).Reverse().ToArray());
+    }
+
+    private static uint ToUInt32(IPAddress address)
+    {
+        return BitConverter.ToUInt32(address.GetAddressBytes().Reverse().ToArray(), 0);
     }
 
     private static IPAddress GetNetwork(IPAddress address, IPAddress mask)

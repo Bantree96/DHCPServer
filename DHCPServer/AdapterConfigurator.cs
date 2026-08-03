@@ -58,7 +58,7 @@ public static class AdapterConfigurator
         {
             var detail = string.IsNullOrWhiteSpace(stdErr) ? stdOut : stdErr;
             throw new InvalidOperationException(
-                $"Failed to configure adapter '{profile.AdapterName}' with IP {profile.Address}. {detail}".Trim());
+                $"어댑터 '{profile.AdapterName}'에 IP {profile.Address}를 설정하지 못했습니다. {detail}".Trim());
         }
 
         // Windows may accept the netsh command before the adapter reports the new IPv4.
@@ -86,6 +86,6 @@ public static class AdapterConfigurator
         }
 
         throw new InvalidOperationException(
-            $"Adapter '{profile.AdapterName}' did not apply IP {profile.Address}/{profile.Mask} within {timeout.TotalSeconds:0} seconds.");
+            $"어댑터 '{profile.AdapterName}'에 {timeout.TotalSeconds:0}초 안에 IP {profile.Address}/{profile.Mask}가 적용되지 않았습니다.");
     }
 }
