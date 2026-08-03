@@ -32,6 +32,7 @@ public sealed class MainWindowViewModel : ObservableObject
     private AdapterOption? selectedAdapter;
     private string serverIp = string.Empty;
     private string subnetMask = string.Empty;
+    private string gateway = string.Empty;
     private string poolStart = string.Empty;
     private string poolEnd = string.Empty;
     private string statusText = $"준비됨";
@@ -47,6 +48,11 @@ public sealed class MainWindowViewModel : ObservableObject
     private bool isApplyingState;
     private bool suppressAdapterSelectionChanged;
     private bool networkChangeRefreshPending;
+    private string? pendingNetworkChangeAdapterName;
+    private IPAddress? pendingNetworkChangeAddress;
+    private IPAddress? pendingNetworkChangeMask;
+    private IPAddress? pendingNetworkChangeGateway;
+    private int networkChangeMonitorVersion;
     private bool allowClose;
     private bool exitCleanupCompleted;
 
@@ -60,6 +66,8 @@ public sealed class MainWindowViewModel : ObservableObject
         LoadedCommand = new AsyncRelayCommand(LoadAsync);
         ClosingCommand = new RelayCommand<CancelEventArgs>(OnWindowClosing);
         RunStopCommand = new AsyncRelayCommand(RunStopAsync);
+        OpenAdapterPropertiesCommand = new RelayCommand(OpenAdapterProperties);
+        AutoConfigurePoolCommand = new RelayCommand(AutoConfigurePool);
         SaveSettingsCommand = new RelayCommand(SaveSettings);
         LoadSettingsCommand = new RelayCommand(LoadSettings);
         AdapterSelectionChangedCommand = new AsyncRelayCommand<AdapterRunSelection>(AdapterSelectionChangedAsync);
@@ -109,7 +117,8 @@ public sealed class MainWindowViewModel : ObservableObject
                 return;
             }
 
-            RenderProfile(BuildProfileForAdapter(value));
+            RenderAdapterNetworkInfo(value);
+            ApplyDefaultPoolToAdapter(value);
             ApplyStoredSettingsToAdapter(value.AdapterName);
         }
     }
@@ -130,6 +139,15 @@ public sealed class MainWindowViewModel : ObservableObject
     {
         get => subnetMask;
         private set => SetProperty(ref subnetMask, value);
+    }
+
+    /// <summary>
+    /// 선택한 어댑터의 현재 IPv4 기본 게이트웨이입니다.
+    /// </summary>
+    public string Gateway
+    {
+        get => gateway;
+        private set => SetProperty(ref gateway, value);
     }
 
     /// <summary>
@@ -238,6 +256,16 @@ public sealed class MainWindowViewModel : ObservableObject
     public IAsyncRelayCommand RunStopCommand { get; }
 
     /// <summary>
+    /// 선택한 어댑터의 Windows 속성 창을 여는 명령입니다.
+    /// </summary>
+    public IRelayCommand OpenAdapterPropertiesCommand { get; }
+
+    /// <summary>
+    /// 현재 IP와 서브넷 마스크로 DHCP 할당 범위를 자동 계산하는 명령입니다.
+    /// </summary>
+    public IRelayCommand AutoConfigurePoolCommand { get; }
+
+    /// <summary>
     /// 현재 설정을 파일에 저장하는 명령입니다.
     /// </summary>
     public IRelayCommand SaveSettingsCommand { get; }
@@ -269,7 +297,8 @@ public sealed class MainWindowViewModel : ObservableObject
 
         if (SelectedAdapter is not null)
         {
-            RenderProfile(BuildProfileForAdapter(SelectedAdapter));
+            RenderAdapterNetworkInfo(SelectedAdapter);
+            ApplyDefaultPoolToAdapter(SelectedAdapter);
             ApplyStoredSettingsToAdapter(SelectedAdapter.AdapterName);
         }
 
@@ -307,6 +336,74 @@ public sealed class MainWindowViewModel : ObservableObject
     }
 
     /// <summary>
+    /// 선택한 어댑터의 Windows 네트워크 속성 창을 엽니다.
+    /// </summary>
+    private void OpenAdapterProperties()
+    {
+        if (SelectedAdapter is null)
+        {
+            dialogService.ShowWarning($"IP를 변경할 어댑터를 선택해야 합니다.", $"어댑터 선택 필요");
+            return;
+        }
+
+        try
+        {
+            CapturePendingNetworkChange(SelectedAdapter);
+            var monitorVersion = ++networkChangeMonitorVersion;
+            NetworkAdapterPropertiesLauncher.Open(SelectedAdapter.AdapterName);
+            AddLog($"Windows 네트워크 속성을 열었습니다: {SelectedAdapter.AdapterName}");
+            _ = MonitorPendingNetworkChangeAsync(monitorVersion);
+        }
+        catch (Exception ex)
+        {
+            ClearPendingNetworkChange();
+            dialogService.ShowWarning(ex.Message, $"네트워크 속성 열기 실패");
+            AddLog($"Windows 네트워크 속성을 열지 못했습니다: {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// 현재 IP 다음 주소부터 서브넷의 마지막 사용 가능 주소까지 DHCP 범위를 설정합니다.
+    /// </summary>
+    private void AutoConfigurePool()
+    {
+        if (SelectedAdapter is null)
+        {
+            dialogService.ShowWarning($"할당 범위를 계산할 어댑터를 선택해야 합니다.", $"어댑터 선택 필요");
+            return;
+        }
+
+        CaptureCurrentEditorSettings();
+        LoadAdapters(preserveSelection: true, forceRefresh: true);
+        RefreshReadonlyAdapterFields();
+
+        if (SelectedAdapter?.Address is null || SelectedAdapter.Mask is null)
+        {
+            dialogService.ShowWarning(
+                $"선택한 어댑터에 IPv4 주소와 서브넷 마스크가 필요합니다.",
+                $"자동 할당 범위 설정 불가");
+            return;
+        }
+
+        if (!NetworkProfileDetector.TryCreateAutomaticPool(
+                SelectedAdapter.Address,
+                SelectedAdapter.Mask,
+                out var automaticPoolStart,
+                out var automaticPoolEnd))
+        {
+            dialogService.ShowWarning(
+                $"현재 IP 이후에 할당 가능한 주소가 없습니다.",
+                $"자동 할당 범위 설정 불가");
+            return;
+        }
+
+        PoolStart = automaticPoolStart.ToString();
+        PoolEnd = automaticPoolEnd.ToString();
+        CaptureCurrentEditorSettings();
+        AddLog($"DHCP 할당 범위를 자동 설정했습니다: {PoolStart} ~ {PoolEnd}");
+    }
+
+    /// <summary>
     /// 현재 어댑터별 DHCP 설정을 파일에 저장합니다.
     /// </summary>
     private void SaveSettings()
@@ -337,7 +434,8 @@ public sealed class MainWindowViewModel : ObservableObject
 
             if (SelectedAdapter is not null)
             {
-                RenderProfile(BuildProfileForAdapter(SelectedAdapter));
+                RenderAdapterNetworkInfo(SelectedAdapter);
+                ApplyDefaultPoolToAdapter(SelectedAdapter);
                 ApplyStoredSettingsToAdapter(SelectedAdapter.AdapterName);
             }
 
@@ -431,9 +529,16 @@ public sealed class MainWindowViewModel : ObservableObject
         networkChangeRefreshPending = true;
         try
         {
+            if (!string.IsNullOrWhiteSpace(pendingNetworkChangeAdapterName))
+            {
+                AddLog($"Windows 네트워크 변경 이벤트를 수신했습니다: {pendingNetworkChangeAdapterName}");
+            }
+
+            await Task.Delay(500);
             CaptureCurrentEditorSettings();
-            LoadAdapters(preserveSelection: true);
+            LoadAdapters(preserveSelection: true, forceRefresh: true);
             RefreshReadonlyAdapterFields();
+            CompletePendingNetworkChangeIfNeeded();
 
             if (shouldBeRunning)
             {
@@ -448,6 +553,130 @@ public sealed class MainWindowViewModel : ObservableObject
         {
             networkChangeRefreshPending = false;
         }
+    }
+
+    /// <summary>
+    /// Windows 네트워크 이벤트가 누락되어도 선택 어댑터의 실제 변경 상태를 주기적으로 확인합니다.
+    /// </summary>
+    private async Task MonitorPendingNetworkChangeAsync(int monitorVersion)
+    {
+        const int maximumAttempts = 240;
+        try
+        {
+            for (var attempt = 0; attempt < maximumAttempts; attempt++)
+            {
+                await Task.Delay(500);
+                if (monitorVersion != networkChangeMonitorVersion ||
+                    string.IsNullOrWhiteSpace(pendingNetworkChangeAdapterName))
+                {
+                    return;
+                }
+
+                var currentAdapter = NetworkProfileDetector.GetAvailableAdapters()
+                    .FirstOrDefault(adapter => string.Equals(
+                        adapter.AdapterName,
+                        pendingNetworkChangeAdapterName,
+                        StringComparison.OrdinalIgnoreCase));
+                if (!HasPendingNetworkConfigurationChanged(currentAdapter))
+                {
+                    continue;
+                }
+
+                await Task.Delay(500);
+                if (monitorVersion != networkChangeMonitorVersion ||
+                    string.IsNullOrWhiteSpace(pendingNetworkChangeAdapterName))
+                {
+                    return;
+                }
+
+                CaptureCurrentEditorSettings();
+                LoadAdapters(preserveSelection: true, forceRefresh: true);
+                RefreshReadonlyAdapterFields();
+                CompletePendingNetworkChangeIfNeeded();
+
+                if (shouldBeRunning)
+                {
+                    await ApplyDesiredServerStateAsync();
+                }
+                else
+                {
+                    UpdateStatusVisual();
+                }
+
+                return;
+            }
+
+            if (monitorVersion == networkChangeMonitorVersion)
+            {
+                ClearPendingNetworkChange();
+            }
+        }
+        catch (Exception ex)
+        {
+            if (monitorVersion == networkChangeMonitorVersion)
+            {
+                ClearPendingNetworkChange();
+                AddLog($"네트워크 설정 변경 확인 중 오류가 발생했습니다: {ex.Message}");
+            }
+        }
+    }
+
+    /// <summary>
+    /// Windows 속성 창을 열기 전 선택 어댑터의 네트워크 상태를 저장합니다.
+    /// </summary>
+    private void CapturePendingNetworkChange(AdapterOption adapter)
+    {
+        pendingNetworkChangeAdapterName = adapter.AdapterName;
+        pendingNetworkChangeAddress = adapter.Address;
+        pendingNetworkChangeMask = adapter.Mask;
+        pendingNetworkChangeGateway = adapter.Gateway;
+    }
+
+    /// <summary>
+    /// 선택 어댑터의 실제 네트워크 변경을 확인하고 최신 상태를 로그에 반영합니다.
+    /// </summary>
+    private void CompletePendingNetworkChangeIfNeeded()
+    {
+        if (string.IsNullOrWhiteSpace(pendingNetworkChangeAdapterName))
+        {
+            return;
+        }
+
+        var currentAdapter = Adapters.FirstOrDefault(adapter =>
+            string.Equals(adapter.AdapterName, pendingNetworkChangeAdapterName, StringComparison.OrdinalIgnoreCase));
+        if (currentAdapter is null || !HasPendingNetworkConfigurationChanged(currentAdapter))
+        {
+            return;
+        }
+
+        AddLog(
+            $"네트워크 설정 변경 완료: {currentAdapter.AdapterName}, " +
+            $"IP={currentAdapter.Address?.ToString() ?? $"없음"}, " +
+            $"서브넷 마스크={currentAdapter.Mask?.ToString() ?? $"없음"}, " +
+            $"게이트웨이={currentAdapter.Gateway?.ToString() ?? $"없음"}");
+        ClearPendingNetworkChange();
+    }
+
+    /// <summary>
+    /// 저장한 네트워크 상태와 현재 어댑터 상태가 다른지 확인합니다.
+    /// </summary>
+    private bool HasPendingNetworkConfigurationChanged(AdapterOption? currentAdapter)
+    {
+        return currentAdapter is not null &&
+               (!Equals(currentAdapter.Address, pendingNetworkChangeAddress) ||
+                !Equals(currentAdapter.Mask, pendingNetworkChangeMask) ||
+                !Equals(currentAdapter.Gateway, pendingNetworkChangeGateway));
+    }
+
+    /// <summary>
+    /// 네트워크 설정 변경 확인을 위해 저장한 상태를 초기화합니다.
+    /// </summary>
+    private void ClearPendingNetworkChange()
+    {
+        pendingNetworkChangeAdapterName = null;
+        pendingNetworkChangeAddress = null;
+        pendingNetworkChangeMask = null;
+        pendingNetworkChangeGateway = null;
     }
 
     /// <summary>
@@ -540,7 +769,7 @@ public sealed class MainWindowViewModel : ObservableObject
                     SubnetMask = targetProfile.Mask,
                     PoolStart = targetProfile.PoolStart,
                     PoolEnd = targetProfile.PoolEnd,
-                    Gateway = targetProfile.Address,
+                    Gateway = targetProfile.Gateway,
                     PreferredDns = targetProfile.Address,
                     LeaseDuration = TimeSpan.FromHours(12)
                 });
@@ -642,38 +871,54 @@ public sealed class MainWindowViewModel : ObservableObject
     /// </summary>
     private NetworkProfile BuildProfileForAdapter(AdapterOption adapter)
     {
-        var defaultProfile = NetworkProfileDetector.CreateFromAdapter(adapter);
+        if (adapter.Address is null || adapter.Mask is null)
+        {
+            throw new InvalidOperationException($"어댑터 '{adapter.AdapterName}'에 IPv4 주소와 서브넷 마스크가 필요합니다.");
+        }
+
         var saved = adapterSettings.GetValueOrDefault(adapter.AdapterName);
+        var defaultPool = GetDefaultPoolSettings(adapter);
         return new NetworkProfile
         {
             AdapterName = adapter.AdapterName,
-            Address = defaultProfile.Address,
-            Mask = defaultProfile.Mask,
-            PoolStart = ParseIPv4(saved?.PoolStart ?? defaultProfile.PoolStart.ToString(), $"할당 시작 IP"),
-            PoolEnd = ParseIPv4(saved?.PoolEnd ?? defaultProfile.PoolEnd.ToString(), $"할당 끝 IP"),
-            Gateway = defaultProfile.Address
+            Address = adapter.Address,
+            Mask = adapter.Mask,
+            PoolStart = ParseIPv4(saved?.PoolStart ?? defaultPool.PoolStart, $"할당 시작 IP"),
+            PoolEnd = ParseIPv4(saved?.PoolEnd ?? defaultPool.PoolEnd, $"할당 끝 IP"),
+            Gateway = adapter.Gateway
         };
     }
 
     /// <summary>
-    /// 네트워크 프로필 값을 화면 바인딩 속성에 반영합니다.
+    /// 어댑터의 실제 IP, 서브넷 마스크와 게이트웨이를 화면에 표시합니다.
     /// </summary>
-    private void RenderProfile(NetworkProfile networkProfile)
+    private void RenderAdapterNetworkInfo(AdapterOption adapter)
     {
-        if (SelectedAdapter is null || !string.Equals(SelectedAdapter.AdapterName, networkProfile.AdapterName, StringComparison.OrdinalIgnoreCase))
+        ServerIp = adapter.Address?.ToString() ?? string.Empty;
+        SubnetMask = adapter.Mask?.ToString() ?? string.Empty;
+        Gateway = adapter.Gateway?.ToString() ?? string.Empty;
+    }
+
+    /// <summary>
+    /// 저장 설정이 없는 어댑터에 자동 계산한 기본 DHCP 범위를 표시합니다.
+    /// </summary>
+    private void ApplyDefaultPoolToAdapter(AdapterOption adapter)
+    {
+        if (adapter.Address is null ||
+            adapter.Mask is null ||
+            !NetworkProfileDetector.TryCreateAutomaticPool(
+                adapter.Address,
+                adapter.Mask,
+                out var defaultPoolStart,
+                out var defaultPoolEnd))
         {
-            var matching = Adapters.FirstOrDefault(x =>
-                string.Equals(x.AdapterName, networkProfile.AdapterName, StringComparison.OrdinalIgnoreCase));
-            if (matching is not null)
-            {
-                SelectedAdapter = matching;
-            }
+            PoolStart = string.Empty;
+            PoolEnd = string.Empty;
+            return;
         }
 
-        ServerIp = networkProfile.Address.ToString();
-        SubnetMask = networkProfile.Mask.ToString();
-        PoolStart = networkProfile.PoolStart.ToString();
-        PoolEnd = networkProfile.PoolEnd.ToString();
+        PoolStart = defaultPoolStart.ToString();
+        PoolEnd = defaultPoolEnd.ToString();
     }
 
     /// <summary>
@@ -698,7 +943,7 @@ public sealed class MainWindowViewModel : ObservableObject
     }
 
     /// <summary>
-    /// 선택한 어댑터의 현재 IP와 서브넷 마스크를 다시 읽습니다.
+    /// 선택한 어댑터의 현재 IP, 서브넷 마스크와 게이트웨이를 다시 읽습니다.
     /// </summary>
     private void RefreshReadonlyAdapterFields()
     {
@@ -706,12 +951,11 @@ public sealed class MainWindowViewModel : ObservableObject
         {
             ServerIp = string.Empty;
             SubnetMask = string.Empty;
+            Gateway = string.Empty;
             return;
         }
 
-        var currentProfile = NetworkProfileDetector.CreateFromAdapter(SelectedAdapter);
-        ServerIp = currentProfile.Address.ToString();
-        SubnetMask = currentProfile.Mask.ToString();
+        RenderAdapterNetworkInfo(SelectedAdapter);
     }
 
     /// <summary>
@@ -847,7 +1091,7 @@ public sealed class MainWindowViewModel : ObservableObject
     private static string BuildAdapterListSignature(IReadOnlyList<AdapterOption> items)
     {
         return string.Join($"||", items.Select(static x =>
-            $"{x.AdapterName}|{x.DisplayName}|{x.Address}|{x.Mask}|{x.Status}|{x.MacAddress}"));
+            $"{x.AdapterName}|{x.DisplayName}|{x.Address}|{x.Mask}|{x.Gateway}|{x.Status}|{x.MacAddress}"));
     }
 
     /// <summary>
@@ -889,18 +1133,37 @@ public sealed class MainWindowViewModel : ObservableObject
             Adapters = Adapters.Select(adapter =>
             {
                 var saved = adapterSettings.GetValueOrDefault(adapter.AdapterName);
-                var defaultProfile = NetworkProfileDetector.CreateFromAdapter(adapter);
+                var defaultPool = GetDefaultPoolSettings(adapter);
                 var isSelected = adapterSelectionMap.TryGetValue(adapter.AdapterName, out var selection) && selection.IsSelected;
                 return new AdapterSettingsFile
                 {
                     AdapterName = adapter.AdapterName,
-                    PoolStart = saved?.PoolStart ?? defaultProfile.PoolStart.ToString(),
-                    PoolEnd = saved?.PoolEnd ?? defaultProfile.PoolEnd.ToString(),
+                    PoolStart = saved?.PoolStart ?? defaultPool.PoolStart,
+                    PoolEnd = saved?.PoolEnd ?? defaultPool.PoolEnd,
                     AutoRun = isSelected
                 };
             }).ToList()
         };
         SettingsStore.Save(settingsFile);
+    }
+
+    /// <summary>
+    /// 어댑터의 실제 네트워크 정보로 저장할 기본 DHCP 범위를 반환합니다.
+    /// </summary>
+    private static (string PoolStart, string PoolEnd) GetDefaultPoolSettings(AdapterOption adapter)
+    {
+        if (adapter.Address is null ||
+            adapter.Mask is null ||
+            !NetworkProfileDetector.TryCreateAutomaticPool(
+                adapter.Address,
+                adapter.Mask,
+                out var defaultPoolStart,
+                out var defaultPoolEnd))
+        {
+            return (string.Empty, string.Empty);
+        }
+
+        return (defaultPoolStart.ToString(), defaultPoolEnd.ToString());
     }
 
     /// <summary>

@@ -81,13 +81,15 @@
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="180" />
                         <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
 
-                    <TextBlock Grid.ColumnSpan="2"
+                    <TextBlock Grid.ColumnSpan="3"
                                FontSize="18"
                                FontWeight="SemiBold"
                                Foreground="#FF16324F"
@@ -100,11 +102,18 @@
                                Text="설정 대상 어댑터" />
                     <ComboBox Grid.Row="1"
                               Grid.Column="1"
-                              Margin="0,18,0,8"
+                              Margin="0,18,8,8"
                               DisplayMemberPath="DisplayName"
                               ItemsSource="{Binding Adapters}"
                               SelectedItem="{Binding SelectedAdapter, Mode=TwoWay}"
                               IsEnabled="True" />
+                    <Button Grid.Row="1"
+                            Grid.Column="2"
+                            MinWidth="90"
+                            Margin="0,18,0,8"
+                            Command="{Binding OpenAdapterPropertiesCommand}"
+                            IsEnabled="{Binding IsSettingsEnabled}"
+                            Content="IP 변경" />
 
                     <TextBlock Grid.Row="2"
                                Margin="0,6,0,8"
@@ -113,6 +122,7 @@
                                Text="현재 IP" />
                     <TextBox Grid.Row="2"
                              Grid.Column="1"
+                             Grid.ColumnSpan="2"
                              Margin="0,6,0,8"
                              Text="{Binding ServerIp, Mode=OneWay}"
                              IsReadOnly="True" />
@@ -124,6 +134,7 @@
                                Text="서브넷 마스크" />
                     <TextBox Grid.Row="3"
                              Grid.Column="1"
+                             Grid.ColumnSpan="2"
                              Margin="0,6,0,8"
                              Text="{Binding SubnetMask, Mode=OneWay}"
                              IsReadOnly="True" />
@@ -132,21 +143,42 @@
                                Margin="0,6,0,8"
                                VerticalAlignment="Center"
                                Foreground="#FF526579"
-                               Text="할당 시작 IP" />
+                               Text="기본 게이트웨이" />
                     <TextBox Grid.Row="4"
                              Grid.Column="1"
+                             Grid.ColumnSpan="2"
                              Margin="0,6,0,8"
-                             IsReadOnly="{Binding IsConfigurationReadOnly}"
-                             Text="{Binding PoolStart, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                             Text="{Binding Gateway, Mode=OneWay}"
+                             IsReadOnly="True" />
 
                     <TextBlock Grid.Row="5"
                                Margin="0,6,0,8"
                                VerticalAlignment="Center"
                                Foreground="#FF526579"
-                               Text="할당 끝 IP" />
+                               Text="할당 시작 IP" />
                     <TextBox Grid.Row="5"
                              Grid.Column="1"
-                             Margin="0,6,0,8"
+                             Margin="0,6,8,8"
+                             IsReadOnly="{Binding IsConfigurationReadOnly}"
+                             Text="{Binding PoolStart, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                    <Button Grid.Row="5"
+                            Grid.RowSpan="2"
+                            Grid.Column="2"
+                            MinWidth="90"
+                            Margin="0,6,0,8"
+                            VerticalAlignment="Stretch"
+                            Command="{Binding AutoConfigurePoolCommand}"
+                            IsEnabled="{Binding IsSettingsEnabled}"
+                            Content="자동 설정" />
+
+                    <TextBlock Grid.Row="6"
+                               Margin="0,6,0,8"
+                               VerticalAlignment="Center"
+                               Foreground="#FF526579"
+                               Text="할당 끝 IP" />
+                    <TextBox Grid.Row="6"
+                             Grid.Column="1"
+                             Margin="0,6,8,8"
                              IsReadOnly="{Binding IsConfigurationReadOnly}"
                              Text="{Binding PoolEnd, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
                 </Grid>
