@@ -1,7 +1,8 @@
+using DHCPServer.Services.Models;
 using System.IO;
 using System.Text.Json;
 
-namespace DHCPServer;
+namespace DHCPServer.Services;
 
 public static class SettingsStore
 {

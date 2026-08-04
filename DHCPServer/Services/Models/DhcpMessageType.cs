@@ -1,4 +1,4 @@
-namespace DHCPServer;
+namespace DHCPServer.Services.Models;
 
 public enum DhcpMessageType : byte
 {

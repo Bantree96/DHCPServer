@@ -1,16 +1,15 @@
+using DHCPServer.Services.Models;
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
 
-namespace DHCPServer;
+namespace DHCPServer.Services;
 
 public static class NetworkProfileDetector
 {
-    private static readonly IPAddress DefaultServerAddress = IPAddress.Parse("192.168.0.100");
-    private static readonly IPAddress DefaultSubnetMask = IPAddress.Parse("255.255.255.0");
-    private static readonly IPAddress DefaultPoolStart = IPAddress.Parse("192.168.0.101");
-    private static readonly IPAddress DefaultPoolEnd = IPAddress.Parse("192.168.0.235");
-
+    /// <summary>
+    /// Windows에서 사용할 수 있는 IPv4 네트워크 어댑터 목록을 읽습니다.
+    /// </summary>
     public static IReadOnlyList<AdapterOption> GetAvailableAdapters()
     {
         return NetworkInterface.GetAllNetworkInterfaces()
@@ -20,11 +19,22 @@ public static class NetworkProfileDetector
             .Select(nic => new
             {
                 Adapter = nic,
-                DhcpEnabled = nic.GetIPProperties().GetIPv4Properties()?.IsDhcpEnabled ?? false,
-                IPv4 = nic.GetIPProperties().UnicastAddresses
+                Properties = nic.GetIPProperties()
+            })
+            .Select(nic => new
+            {
+                nic.Adapter,
+                DhcpEnabled = nic.Properties.GetIPv4Properties()?.IsDhcpEnabled ?? false,
+                InterfaceIndex = nic.Properties.GetIPv4Properties()?.Index ?? 0,
+                IPv4 = nic.Properties.UnicastAddresses
                     .Where(static ip => ip.Address.AddressFamily == AddressFamily.InterNetwork && ip.IPv4Mask is not null)
                     .OrderBy(static ip => ip.Address.ToString().StartsWith("169.254.", StringComparison.Ordinal) ? 1 : 0)
-                    .FirstOrDefault()
+                    .FirstOrDefault(),
+                Gateway = nic.Properties.GatewayAddresses
+                    .Select(static gateway => gateway.Address)
+                    .FirstOrDefault(static address =>
+                        address.AddressFamily == AddressFamily.InterNetwork &&
+                        !address.Equals(IPAddress.Any))
             })
             .OrderByDescending(static x => x.Adapter.Description.Contains("I210", StringComparison.OrdinalIgnoreCase))
             .ThenByDescending(static x => x.Adapter.NetworkInterfaceType == NetworkInterfaceType.Ethernet)
@@ -39,82 +49,37 @@ public static class NetworkProfileDetector
                     x.DhcpEnabled),
                 Address = x.IPv4?.Address,
                 Mask = x.IPv4?.IPv4Mask,
+                Gateway = x.Gateway,
+                IsStaticIp = !x.DhcpEnabled,
+                InterfaceIndex = x.InterfaceIndex,
                 Status = x.Adapter.OperationalStatus.ToString(),
                 MacAddress = FormatMacAddress(x.Adapter.GetPhysicalAddress())
             })
             .ToList();
     }
 
-    public static NetworkProfile Detect()
+    /// <summary>
+    /// 현재 IP 다음 주소부터 서브넷의 마지막 사용 가능 주소까지 DHCP 범위를 계산합니다.
+    /// </summary>
+    public static bool TryCreateAutomaticPool(
+        IPAddress address,
+        IPAddress mask,
+        out IPAddress poolStart,
+        out IPAddress poolEnd)
     {
-        var chosen = GetAvailableAdapters().FirstOrDefault(static x => x.Address is not null && x.Mask is not null)
-            ?? GetAvailableAdapters().FirstOrDefault();
-        if (chosen is null)
-        {
-            return CreateFallback();
-        }
-
-        return CreateFromAdapter(chosen);
-    }
-
-    public static NetworkProfile CreateFromAdapter(AdapterOption chosen)
-    {
-        var address = chosen.Address ?? DefaultServerAddress;
-        var mask = chosen.Mask ?? DefaultSubnetMask;
         var network = GetNetwork(address, mask);
         var broadcast = GetBroadcast(network, mask);
-        var firstHost = Increment(network, 1);
         var lastHost = Decrement(broadcast, 1);
-        var poolStart = firstHost;
-        var poolEnd = lastHost;
-
-        if (Compare(firstHost, lastHost) < 0)
+        if (Compare(address, lastHost) >= 0)
         {
-            var leftCount = Math.Max(0, Compare(address, firstHost) >= 0
-                ? ToUInt32(address) - ToUInt32(firstHost)
-                : 0);
-            var rightCount = Math.Max(0, Compare(lastHost, address) >= 0
-                ? ToUInt32(lastHost) - ToUInt32(address)
-                : 0);
-
-            if (leftCount >= rightCount && Compare(firstHost, address) < 0)
-            {
-                poolEnd = Decrement(address, 1);
-            }
-            else if (Compare(address, lastHost) < 0)
-            {
-                poolStart = Increment(address, 1);
-            }
+            poolStart = IPAddress.None;
+            poolEnd = IPAddress.None;
+            return false;
         }
 
-        if (Compare(poolStart, poolEnd) > 0)
-        {
-            poolStart = DefaultPoolStart;
-            poolEnd = DefaultPoolEnd;
-        }
-
-        return new NetworkProfile
-        {
-            AdapterName = chosen.AdapterName,
-            Address = address,
-            Mask = mask,
-            PoolStart = poolStart,
-            PoolEnd = poolEnd,
-            Gateway = address
-        };
-    }
-
-    private static NetworkProfile CreateFallback()
-    {
-        return new NetworkProfile
-        {
-            AdapterName = "기본 어댑터",
-            Address = DefaultServerAddress,
-            Mask = DefaultSubnetMask,
-            PoolStart = DefaultPoolStart,
-            PoolEnd = DefaultPoolEnd,
-            Gateway = DefaultServerAddress
-        };
+        poolStart = Increment(address, 1);
+        poolEnd = lastHost;
+        return Compare(poolStart, poolEnd) <= 0;
     }
 
     private static string BuildDisplayName(string name, OperationalStatus status, IPAddress? address, bool dhcpEnabled)
@@ -175,11 +140,6 @@ public static class NetworkProfileDetector
         var number = BitConverter.ToUInt32(bytes.Reverse().ToArray(), 0);
         number -= (uint)value;
         return new IPAddress(BitConverter.GetBytes(number).Reverse().ToArray());
-    }
-
-    private static uint ToUInt32(IPAddress address)
-    {
-        return BitConverter.ToUInt32(address.GetAddressBytes().Reverse().ToArray(), 0);
     }
 
     private static IPAddress GetNetwork(IPAddress address, IPAddress mask)
