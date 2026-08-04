@@ -35,7 +35,6 @@ public sealed class DhcpServerEngine : IAsyncDisposable
             SocketBindDiagnostics.ThrowIfUdpPortAlreadyInUse(options.ServerAddress, 67);
         }
 
-        var isWildcardBinding = false;
         try
         {
             listener = CreateListener();
@@ -53,7 +52,6 @@ public sealed class DhcpServerEngine : IAsyncDisposable
 
                 listener = CreateListener();
                 listener.Client.Bind(new IPEndPoint(IPAddress.Any, 67));
-                isWildcardBinding = true;
             }
         }
         catch (Exception ex)
@@ -68,11 +66,6 @@ public sealed class DhcpServerEngine : IAsyncDisposable
         }
 
         RegisterApplicationListener();
-
-        if (isWildcardBinding)
-        {
-            Log($"어댑터 연결 해제 상태이므로 모든 IPv4 주소에서 DHCP 요청을 대기합니다. 어댑터={options.AdapterName}, 설정 IP={options.ServerAddress}");
-        }
 
         Log($"DHCP 서버가 시작되었습니다. 어댑터={options.AdapterName}, 서버={options.ServerAddress}");
         serverTask = RunAsync(listener, options, cts.Token);
