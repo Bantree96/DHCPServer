@@ -84,7 +84,7 @@
                         <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
                     <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="180" />
+                        <ColumnDefinition Width="120" />
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
@@ -124,6 +124,7 @@
                              Grid.Column="1"
                              Grid.ColumnSpan="2"
                              Margin="0,6,0,8"
+                             Background="#FFF1F4F8"
                              Text="{Binding ServerIp, Mode=OneWay}"
                              IsReadOnly="True" />
 
@@ -136,6 +137,7 @@
                              Grid.Column="1"
                              Grid.ColumnSpan="2"
                              Margin="0,6,0,8"
+                             Background="#FFF1F4F8"
                              Text="{Binding SubnetMask, Mode=OneWay}"
                              IsReadOnly="True" />
 
@@ -148,6 +150,7 @@
                              Grid.Column="1"
                              Grid.ColumnSpan="2"
                              Margin="0,6,0,8"
+                             Background="#FFF1F4F8"
                              Text="{Binding Gateway, Mode=OneWay}"
                              IsReadOnly="True" />
 
@@ -252,6 +255,7 @@
 
                             <ScrollViewer Grid.Row="1"
                                           Margin="0,10,0,0"
+                                          MaxHeight="120"
                                           VerticalScrollBarVisibility="Auto">
                                 <ItemsControl ItemsSource="{Binding AdapterSelections}"
                                               IsEnabled="{Binding IsAdapterSelectionEnabled}">
@@ -279,9 +283,11 @@
         </Grid>
 
         <Border Grid.Row="2"
+                Height="200"
                 Padding="18"
                 CornerRadius="18"
-                Background="White">
+                Background="White"
+                VerticalAlignment="Top">
             <Grid>
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
