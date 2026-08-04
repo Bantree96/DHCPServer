@@ -1,4 +1,5 @@
 using CommunityToolkit.Mvvm.DependencyInjection;
+using DHCPServer.Services;
 using DHCPServer.UtilServices;
 using DHCPServer.ViewModels;
 using DHCPServer.Views;
@@ -19,6 +20,7 @@ public partial class App : System.Windows.Application
         base.OnStartup(e);
 
         var services = new ServiceCollection();
+        services.AddSingleton<ActivityLogService>();
         services.AddSingleton<IDialogService, MessageBoxDialogService>();
         services.AddSingleton<IWindowService, WindowService>();
         services.AddSingleton<MainWindowViewModel>();

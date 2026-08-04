@@ -7,6 +7,7 @@ using Microsoft.Win32;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Diagnostics;
+using System.IO;
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
@@ -25,6 +26,7 @@ public sealed class MainWindowViewModel : ObservableObject
     private const string StartupValueName = $"IndustrialCameraDhcpServer";
     private readonly IDialogService dialogService;
     private readonly IWindowService windowService;
+    private readonly ActivityLogService activityLogService;
     private readonly Dictionary<string, DhcpServerEngine> servers = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, AdapterRunSelection> adapterSelectionMap = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, AdapterSettingsFile> adapterSettings = new(StringComparer.OrdinalIgnoreCase);
@@ -60,10 +62,14 @@ public sealed class MainWindowViewModel : ObservableObject
     /// <summary>
     /// MainWindow에서 사용하는 상태와 명령을 초기화합니다.
     /// </summary>
-    public MainWindowViewModel(IDialogService dialogService, IWindowService windowService)
+    public MainWindowViewModel(
+        IDialogService dialogService,
+        IWindowService windowService,
+        ActivityLogService activityLogService)
     {
         this.dialogService = dialogService;
         this.windowService = windowService;
+        this.activityLogService = activityLogService;
         LoadedCommand = new AsyncRelayCommand(LoadAsync);
         ClosingCommand = new RelayCommand<CancelEventArgs>(OnWindowClosing);
         RunStopCommand = new AsyncRelayCommand(RunStopAsync);
@@ -71,6 +77,8 @@ public sealed class MainWindowViewModel : ObservableObject
         AutoConfigurePoolCommand = new RelayCommand(AutoConfigurePool);
         SaveSettingsCommand = new RelayCommand(SaveSettings);
         LoadSettingsCommand = new RelayCommand(LoadSettings);
+        OpenSettingsPathCommand = new RelayCommand(OpenSettingsPath);
+        OpenActivityLogPathCommand = new RelayCommand(OpenActivityLogPath);
         AdapterSelectionChangedCommand = new AsyncRelayCommand<AdapterRunSelection>(AdapterSelectionChangedAsync);
         NetworkChange.NetworkAddressChanged += OnNetworkConfigurationChanged;
         NetworkChange.NetworkAvailabilityChanged += OnNetworkAvailabilityChanged;
@@ -286,6 +294,16 @@ public sealed class MainWindowViewModel : ObservableObject
     public IRelayCommand LoadSettingsCommand { get; }
 
     /// <summary>
+    /// 설정 파일 경로를 Windows 탐색기로 여는 명령입니다.
+    /// </summary>
+    public IRelayCommand OpenSettingsPathCommand { get; }
+
+    /// <summary>
+    /// 활동 로그 경로를 Windows 탐색기로 여는 명령입니다.
+    /// </summary>
+    public IRelayCommand OpenActivityLogPathCommand { get; }
+
+    /// <summary>
     /// DHCP 서버 실행 대상 어댑터 선택 변경을 처리하는 명령입니다.
     /// </summary>
     public IAsyncRelayCommand<AdapterRunSelection> AdapterSelectionChangedCommand { get; }
@@ -370,6 +388,51 @@ public sealed class MainWindowViewModel : ObservableObject
             ClearPendingNetworkChange();
             dialogService.ShowWarning(ex.Message, $"네트워크 속성 열기 실패");
             AddLog($"Windows 네트워크 속성을 열지 못했습니다: {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// 실행 폴더 아래의 활동 로그 경로를 생성하고 Windows 탐색기로 엽니다.
+    /// </summary>
+    private void OpenActivityLogPath()
+    {
+        var activityLogPath = activityLogService.LogDirectoryPath;
+
+        try
+        {
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = activityLogPath,
+                UseShellExecute = true
+            });
+        }
+        catch (Exception ex)
+        {
+            dialogService.ShowWarning(ex.Message, $"활동 로그 경로 열기 실패");
+            AddLog($"활동 로그 경로를 열지 못했습니다: {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// DHCP 서버 설정 파일이 있는 폴더를 Windows 탐색기로 엽니다.
+    /// </summary>
+    private void OpenSettingsPath()
+    {
+        var settingsPath = SettingsStore.GetSettingsPath();
+        var settingsDirectoryPath = Path.GetDirectoryName(settingsPath) ?? AppContext.BaseDirectory;
+
+        try
+        {
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = settingsDirectoryPath,
+                UseShellExecute = true
+            });
+        }
+        catch (Exception ex)
+        {
+            dialogService.ShowWarning(ex.Message, $"설정 경로 열기 실패");
+            AddLog($"설정 경로를 열지 못했습니다: {ex.Message}");
         }
     }
 
@@ -992,6 +1055,7 @@ public sealed class MainWindowViewModel : ObservableObject
     /// </summary>
     private void AddLog(string message)
     {
+        activityLogService.Write(message);
         Logs.Insert(0, message);
         while (Logs.Count > 300)
         {

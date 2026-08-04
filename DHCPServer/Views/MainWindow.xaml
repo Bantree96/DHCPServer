@@ -201,10 +201,37 @@
                         <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
 
-                    <TextBlock FontSize="18"
-                               FontWeight="SemiBold"
-                               Foreground="#FF16324F"
-                               Text="제어" />
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <TextBlock VerticalAlignment="Center"
+                                   FontSize="18"
+                                   FontWeight="SemiBold"
+                                   Foreground="#FF16324F"
+                                   Text="제어" />
+
+                        <Button Grid.Column="1"
+                                Width="30"
+                                Height="30"
+                                Margin="8,0,0,0"
+                                Padding="6"
+                                VerticalAlignment="Center"
+                                Background="Transparent"
+                                BorderBrush="Transparent"
+                                Command="{Binding OpenSettingsPathCommand}"
+                                Cursor="Hand"
+                                ToolTip="설정 폴더 열기">
+                            <Path Data="M2,5 L9,5 L11,8 L22,8 L22,20 L2,20 Z"
+                                  Fill="Transparent"
+                                  Stroke="#FF526579"
+                                  StrokeLineJoin="Round"
+                                  StrokeThickness="1.8"
+                                  Stretch="Uniform" />
+                        </Button>
+                    </Grid>
 
                     <CheckBox Grid.Row="1"
                               Margin="0,18,0,10"
@@ -294,10 +321,37 @@
                     <RowDefinition Height="*" />
                 </Grid.RowDefinitions>
 
-                <TextBlock FontSize="18"
-                           FontWeight="SemiBold"
-                           Foreground="#FF16324F"
-                           Text="활동 로그" />
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <TextBlock VerticalAlignment="Center"
+                               FontSize="18"
+                               FontWeight="SemiBold"
+                               Foreground="#FF16324F"
+                               Text="활동 로그" />
+
+                    <Button Grid.Column="1"
+                            Width="30"
+                            Height="30"
+                            Margin="8,0,0,0"
+                            Padding="6"
+                            VerticalAlignment="Center"
+                            Background="Transparent"
+                            BorderBrush="Transparent"
+                            Command="{Binding OpenActivityLogPathCommand}"
+                            Cursor="Hand"
+                            ToolTip="활동 로그 경로 열기">
+                        <Path Data="M2,5 L9,5 L11,8 L22,8 L22,20 L2,20 Z"
+                              Fill="Transparent"
+                              Stroke="#FF526579"
+                              StrokeLineJoin="Round"
+                              StrokeThickness="1.8"
+                              Stretch="Uniform" />
+                    </Button>
+                </Grid>
 
                 <ListBox Grid.Row="1"
                          Margin="0,16,0,0"
